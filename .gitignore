@@ -12,6 +12,6 @@ backend/.gocache-local/
 backend/.live-agent-data/
 backend/.tmp/
 backend/static/
-backend/sunapi.exe
+*.exe
 *.log
 *.tmp
