@@ -7,7 +7,7 @@ services:
     environment:
       SUNAPI_SETUP_TOKEN: ${SUNAPI_SETUP_TOKEN:-}
     ports:
-      - "127.0.0.1:18317:8317"
+      - "18317:8317"
     volumes:
       - sunapi-data:/data
     read_only: true
