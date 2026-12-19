@@ -112,6 +112,9 @@ func (s *FileTokenStore) Save(ctx context.Context, auth *cliproxyauth.Auth) (str
 		if err = auth.Storage.SaveTokenToFile(path); err != nil {
 			return "", err
 		}
+		if err = os.Chmod(path, 0o600); err != nil {
+			return "", fmt.Errorf("auth filestore: set credential permissions failed: %w", err)
+		}
 	case auth.Metadata != nil:
 		auth.Metadata["disabled"] = auth.Disabled
 		raw, errMarshal := json.Marshal(auth.Metadata)
@@ -311,6 +314,11 @@ func (s *FileTokenStore) readAuthFile(path, baseDir string) (*cliproxyauth.Auth,
 	}
 	if email, ok := metadata["email"].(string); ok && email != "" {
 		auth.Attributes["email"] = email
+	}
+	for _, key := range []string{"sunapi_group", "priority", "weight"} {
+		if value, ok := metadata[key]; ok {
+			auth.Attributes[key] = fmt.Sprint(value)
+		}
 	}
 	cliproxyauth.ApplyCustomHeadersFromMetadata(auth)
 	return auth, nil

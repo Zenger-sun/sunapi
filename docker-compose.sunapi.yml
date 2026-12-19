@@ -1,0 +1,29 @@
+services:
+  sunapi:
+    build:
+      context: .
+      dockerfile: Dockerfile.sunapi
+    restart: unless-stopped
+    environment:
+      SUNAPI_SETUP_TOKEN: ${SUNAPI_SETUP_TOKEN:-}
+    ports:
+      - "127.0.0.1:8317:8317"
+    volumes:
+      - sunapi-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8317/api/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  sunapi-data:

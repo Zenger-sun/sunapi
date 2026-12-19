@@ -1666,7 +1666,7 @@ export function ChannelMutateDrawer({
                           <Alert>
                             <AlertDescription>
                               {t(
-                                'Generated credentials are inserted into the key field. Save the channel to persist them. Batch mode creates one channel per credential.'
+                                'Generated credentials are inserted into the key field. Save the channel to persist them. Batch credentials share this channel and join the selected account group.'
                               )}
                             </AlertDescription>
                           </Alert>

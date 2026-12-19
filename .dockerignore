@@ -1,0 +1,12 @@
+.git
+.env
+build
+front/node_modules
+front/dist
+front/.tanstack
+backend/.cache
+backend/.gocache-local
+backend/.live-agent-data
+backend/.tmp
+backend/data
+**/*.log

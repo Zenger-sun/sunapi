@@ -1,21 +1,28 @@
 const ADMIN_SESSION_TOKEN_STORAGE_KEY = 'sunapi_admin_session_token'
+let adminSessionToken = ''
 
 export function saveAdminSessionToken(token: unknown) {
-  if (typeof window === 'undefined') return
   if (typeof token === 'string' && token.trim()) {
-    window.localStorage.setItem(
-      ADMIN_SESSION_TOKEN_STORAGE_KEY,
-      token.trim()
-    )
+    adminSessionToken = token.trim()
   }
+  clearLegacyAdminSessionToken()
 }
 
 export function clearAdminSessionToken() {
-  if (typeof window === 'undefined') return
-  window.localStorage.removeItem(ADMIN_SESSION_TOKEN_STORAGE_KEY)
+  adminSessionToken = ''
+  clearLegacyAdminSessionToken()
 }
 
 export function getAdminSessionToken() {
-  if (typeof window === 'undefined') return ''
-  return window.localStorage.getItem(ADMIN_SESSION_TOKEN_STORAGE_KEY) ?? ''
+  clearLegacyAdminSessionToken()
+  return adminSessionToken
+}
+
+function clearLegacyAdminSessionToken() {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(ADMIN_SESSION_TOKEN_STORAGE_KEY)
+  } catch {
+    // The HttpOnly session cookie remains available when storage is disabled.
+  }
 }

@@ -432,7 +432,7 @@ export function CodexOAuthDialog({
         <DialogHeader>
           <DialogTitle>{t('OpenAI Account Authorization')}</DialogTitle>
           <DialogDescription>
-            {t('Generate Codex OAuth credentials for the channel key field.')}
+            {t('Generate Codex OAuth credentials for the account pool. For Team accounts, invite members in official ChatGPT Team settings first, then have each member authorize here and assign all accounts to the same group.')}
           </DialogDescription>
         </DialogHeader>
 

@@ -57,6 +57,9 @@ func (w *ConfigWriter) Build(ctx context.Context) (*config.Config, error) {
 	cfg.RemoteManagement.DisableControlPanel = true
 	cfg.RemoteManagement.PanelGitHubRepository = config.DefaultPanelGitHubRepository
 	for _, channel := range channels {
+		if channel.Type == codexChannelType {
+			continue
+		}
 		if strings.TrimSpace(channel.APIKey) == "" || strings.TrimSpace(channel.BaseURL) == "" {
 			continue
 		}
@@ -89,6 +92,13 @@ func (w *ConfigWriter) Write(ctx context.Context) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	channels, err := w.store.ListChannels(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.syncCodexCredentials(channels); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(w.configPath), 0755); err != nil {
 		return nil, err
 	}
@@ -96,7 +106,7 @@ func (w *ConfigWriter) Write(ctx context.Context) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(w.configPath, data, 0600); err != nil {
+	if err := writePrivateFile(w.configPath, data); err != nil {
 		return nil, err
 	}
 	return cfg, nil

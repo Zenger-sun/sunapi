@@ -8,12 +8,14 @@ import {
 export interface AdminAuthStatus {
   initialized: boolean
   authenticated: boolean
+  setup_token_required?: boolean
   user: AuthUser | null
 }
 
 export interface AdminCredentials {
   username: string
   password: string
+  setup_token?: string
 }
 
 export interface AdminPasswordPayload {
@@ -34,6 +36,7 @@ function unwrapAuthStatus(data: unknown): AdminAuthStatus {
   return {
     initialized: !!payload.data?.initialized,
     authenticated: !!payload.data?.authenticated,
+    setup_token_required: !!payload.data?.setup_token_required,
     user: payload.data?.user ?? null,
   }
 }
@@ -78,12 +81,14 @@ export function adminAuthErrorMessage(
       return translate('Current password is incorrect')
     case 'username and password are required':
       return translate('Please enter the admin password')
-    case 'username and password are required; password must be at least 8 characters':
-      return translate('Please set an admin password with at least 8 characters')
-    case 'current password is required; new password must be at least 8 characters':
+    case 'username and password are required; password must be 12 to 72 bytes':
+      return translate('Please set an admin password with 12 to 72 bytes')
+    case 'current password is required; new password must be 12 to 72 bytes':
       return translate(
-        'Please enter the current password and set a new password with at least 8 characters'
+        'Please enter the current password and set a new password with 12 to 72 bytes'
       )
+    case 'first-time setup requires a local request or a valid SUNAPI_SETUP_TOKEN':
+      return translate('A valid first-time setup token is required for remote setup')
     case 'admin user already initialized':
       return translate('Admin is already initialized. Please sign in directly')
     default:

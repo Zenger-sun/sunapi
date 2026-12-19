@@ -38,6 +38,8 @@ type Store struct {
 	agentActiveRuns           map[string]map[string]context.CancelFunc
 	agentActiveRunsWG         sync.WaitGroup
 	agentClosing              bool
+	codexOAuthMu              sync.Mutex
+	codexOAuthStates          map[string]codexOAuthAttempt
 }
 
 const (
@@ -62,6 +64,7 @@ func OpenStore(path string) (*Store, error) {
 		dataDir:            filepath.Dir(path),
 		agentScheduledRuns: make(map[string]struct{}),
 		agentActiveRuns:    make(map[string]map[string]context.CancelFunc),
+		codexOAuthStates:   make(map[string]codexOAuthAttempt),
 	}
 	if err := store.migrate(context.Background()); err != nil {
 		_ = db.Close()

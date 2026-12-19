@@ -1,0 +1,49 @@
+# SunAPI on Linux
+
+The repository overview remains in [README.md](README.md).
+
+The Linux deployment runs the `sunapi` server, embeds the built React console, and stores its database, generated configuration, and OAuth credentials under `/data`.
+
+## Docker Compose
+
+Install Docker Engine and the Compose plugin. From this directory, create a random setup token and start the service.
+
+```sh
+umask 077
+printf 'SUNAPI_SETUP_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env
+docker compose -f docker-compose.sunapi.yml up -d --build
+```
+
+The service binds to `127.0.0.1:8317`. Put a TLS reverse proxy in front of it. Visit `/setup` for first-time admin setup and enter the `SUNAPI_SETUP_TOKEN` value from `.env`. Change the default admin password to a unique passphrase of at least 12 bytes. The token only protects first-time setup. Keep it configured until the admin has been initialized. It can then be removed from `.env`.
+
+The named `sunapi-data` volume contains sensitive account tokens and the database. Back it up as a secret and restrict access to it. To apply updates, rebuild the image and keep this volume.
+
+## Build a Linux binary
+
+Build on Linux or use Go and Node.js versions compatible with the project. The script creates `build/sunapi_linux_amd64` by default.
+
+```sh
+bash scripts/build-linux.sh
+```
+
+Run the binary as a dedicated unprivileged Linux user. Keep `-data` on a private persistent filesystem. For network-accessible first-time setup, configure a long random `SUNAPI_SETUP_TOKEN`. Without that environment value, the initial setup route accepts loopback requests only.
+
+```sh
+SUNAPI_SETUP_TOKEN="$(openssl rand -hex 32)" ./build/sunapi_linux_amd64 -host 127.0.0.1 -port 8317 -data /var/lib/sunapi -no-browser
+```
+
+Expose the service through a TLS reverse proxy. Restrict access to the admin console and API according to your deployment needs.
+
+## Codex account pools and Team seats
+
+SunAPI's channel groups route eligible requests to accounts in that group. A Codex channel can contain one or several credentials, including credentials imported in batch mode. The server stores managed OAuth files in its auth directory with owner-only permissions and leaves externally managed credential files untouched.
+
+For ChatGPT Team seats, add or invite members in the official ChatGPT Team controls. Each member then authorizes their own account in the SunAPI console. Assign those channels to the same group to create the pool. SunAPI does not automate invitations or use undocumented Team administration endpoints. Account availability and usage remain subject to the account's plan and OpenAI service rules.
+
+Ordinary user registration remains disabled. The current console has a single administrator and no per-user isolation for API credentials, usage, or account-pool access. Enabling public registration before adding tenant-scoped authorization would expose shared resources.
+
+## Security review scope
+
+This repository review is not a penetration test or a formal security audit. The Linux package uses an unprivileged container user, a private persistent volume, a loopback-only published port, a setup token, and restricted container capabilities. The application also protects remote first-time setup, rate-limits admin login attempts by direct peer address, uses strict same-site admin cookies, and writes managed Codex auth files with mode `0600`.
+
+Keep the host and reverse proxy patched, use TLS, keep the setup token and persistent volume private, and avoid exposing admin endpoints directly to the public internet. See [sub2api](https://github.com/Wei-Shaw/sub2api) as a reference for account groups and OAuth credential management. Its broader tenant and account lifecycle features are not all present in SunAPI.

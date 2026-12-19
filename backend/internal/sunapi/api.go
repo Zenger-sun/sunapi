@@ -129,6 +129,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 	})
 	RegisterAuthRoutes(api, store)
 	api.Use(RequireAdmin(store))
+	RegisterCodexAccountRoutes(api, store, writer)
 	api.GET("/user/self", func(c *gin.Context) {
 		usedQuota, requestCount, err := store.UserQuotaSummary(c.Request.Context())
 		if err != nil {
@@ -421,7 +422,12 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 		if !bindJSON(c, &request) {
 			return
 		}
-		channel, err := store.CreateChannel(c.Request.Context(), channelPayloadFromAddRequest(request))
+		channelPayload, err := channelPayloadFromAddRequest(request)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		channel, err := store.CreateChannel(c.Request.Context(), channelPayload)
 		if err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -456,6 +462,10 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 	api.GET("/channel/test/:id", func(c *gin.Context) {
 		id, parsed := routeID(c)
 		if !parsed {
+			return
+		}
+		if channel, err := store.GetChannel(c.Request.Context(), id, true); err == nil && channel.Type == codexChannelType {
+			fail(c, http.StatusNotImplemented, errors.New("Codex account health checks are not available through an official public API"))
 			return
 		}
 		isStream, _ := strconv.ParseBool(c.Query("stream"))
@@ -1116,6 +1126,13 @@ func bindJSON(c *gin.Context, target any) bool {
 	return true
 }
 
+func bindJSONLimit(c *gin.Context, target any, maxBytes int64) bool {
+	if c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+	}
+	return bindJSON(c, target)
+}
+
 func pageParams(c *gin.Context, defaultSize int) (int, int) {
 	page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("page_size", c.DefaultQuery("size", strconv.Itoa(defaultSize))))
@@ -1617,10 +1634,23 @@ func handleChannelList(c *gin.Context, store *Store, allowKeyword bool) {
 	})
 }
 
-func channelPayloadFromAddRequest(request AddChannelRequest) ChannelPayload {
+func channelPayloadFromAddRequest(request AddChannelRequest) (ChannelPayload, error) {
 	payload := request.Channel
 	mode := strings.TrimSpace(request.Mode)
 	if mode == "batch" || mode == "multi_to_single" {
+		if payload.Type == codexChannelType {
+			credentials, err := parseCodexCredentialEntries(payload.APIKey)
+			if err != nil {
+				return payload, errors.New("batch Codex credentials must be valid JSON entries")
+			}
+			encoded, err := json.Marshal(credentials)
+			if err != nil {
+				return payload, errors.New("could not encode Codex credentials")
+			}
+			payload.APIKey = string(encoded)
+			payload.Key = string(encoded)
+			return payload, nil
+		}
 		keys := modelList(payload.APIKey)
 		if len(keys) == 0 {
 			keys = modelList(payload.Key)
@@ -1630,7 +1660,7 @@ func channelPayloadFromAddRequest(request AddChannelRequest) ChannelPayload {
 			payload.Key = keys[0]
 		}
 	}
-	return payload
+	return payload, nil
 }
 
 func handleChannelPatch(c *gin.Context, store *Store, writer *ConfigWriter) {

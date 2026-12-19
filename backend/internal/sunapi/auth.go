@@ -2,12 +2,17 @@ package sunapi
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -17,11 +22,22 @@ import (
 const (
 	adminSessionCookieName = "sunapi_admin_session"
 	adminSessionTTL        = 7 * 24 * time.Hour
+	adminPasswordMinBytes  = 12
+	adminPasswordMaxBytes  = 72
+	loginFailureWindow     = 15 * time.Minute
+	loginFailureLimit      = 5
+	loginFailurePeerLimit  = 2048
 )
 
+var loginFailures = struct {
+	sync.Mutex
+	byPeer map[string][]time.Time
+}{byPeer: make(map[string][]time.Time)}
+
 type adminCredentialsPayload struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	SetupToken string `json:"setup_token"`
 }
 
 type adminPasswordUpdatePayload struct {
@@ -42,9 +58,10 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 			return
 		}
 		ok(c, gin.H{
-			"initialized":   initialized,
-			"authenticated": initialized && authenticated,
-			"user":          adminUserResponse(user, initialized && authenticated),
+			"initialized":          initialized,
+			"authenticated":        initialized && authenticated,
+			"setup_token_required": strings.TrimSpace(os.Getenv("SUNAPI_SETUP_TOKEN")) != "",
+			"user":                 adminUserResponse(user, initialized && authenticated),
 		})
 	})
 
@@ -72,12 +89,16 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 
 	api.POST("/auth/setup", func(c *gin.Context) {
 		var payload adminCredentialsPayload
-		if !bindJSON(c, &payload) {
+		if !bindJSONLimit(c, &payload, 64<<10) {
+			return
+		}
+		if !setupRequestAllowed(c, payload.SetupToken) {
+			fail(c, http.StatusForbidden, errors.New("first-time setup requires a local request or a valid SUNAPI_SETUP_TOKEN"))
 			return
 		}
 		username, password, okPayload := validateAdminCredentials(payload, true)
 		if !okPayload {
-			fail(c, http.StatusBadRequest, errors.New("username and password are required; password must be at least 8 characters"))
+			fail(c, http.StatusBadRequest, errors.New("username and password are required; password must be 12 to 72 bytes"))
 			return
 		}
 		passwordHash, err := hashAdminPassword(password)
@@ -103,6 +124,12 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 	})
 
 	api.POST("/auth/login", func(c *gin.Context) {
+		peer := requestPeer(c.Request)
+		if loginPeerBlocked(peer, time.Now()) {
+			c.Header("Retry-After", "900")
+			fail(c, http.StatusTooManyRequests, errors.New("too many login attempts; try again later"))
+			return
+		}
 		initialized, err := store.AdminInitialized(c.Request.Context())
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err)
@@ -114,7 +141,7 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 		}
 
 		var payload adminCredentialsPayload
-		if !bindJSON(c, &payload) {
+		if !bindJSONLimit(c, &payload, 64<<10) {
 			return
 		}
 		username, password, okPayload := validateAdminCredentials(payload, false)
@@ -125,6 +152,7 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 
 		user, err := store.AdminUserByUsername(c.Request.Context(), username)
 		if errors.Is(err, sql.ErrNoRows) {
+			recordLoginFailure(peer, time.Now())
 			fail(c, http.StatusUnauthorized, errors.New("invalid username or password"))
 			return
 		}
@@ -133,6 +161,7 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 			return
 		}
 		if compareAdminPassword(user.PasswordHash, password) != nil {
+			recordLoginFailure(peer, time.Now())
 			fail(c, http.StatusUnauthorized, errors.New("invalid username or password"))
 			return
 		}
@@ -141,6 +170,7 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 			fail(c, http.StatusInternalServerError, err)
 			return
 		}
+		clearLoginFailures(peer)
 		ok(c, adminLoginResponse(user, token))
 	})
 
@@ -161,13 +191,13 @@ func RegisterAuthRoutes(api *gin.RouterGroup, store *Store) {
 
 	api.POST("/auth/password", RequireAdmin(store), func(c *gin.Context) {
 		var payload adminPasswordUpdatePayload
-		if !bindJSON(c, &payload) {
+		if !bindJSONLimit(c, &payload, 64<<10) {
 			return
 		}
 		currentPassword := payload.CurrentPassword
 		newPassword := payload.NewPassword
-		if strings.TrimSpace(currentPassword) == "" || len(newPassword) < 8 {
-			fail(c, http.StatusBadRequest, errors.New("current password is required; new password must be at least 8 characters"))
+		if strings.TrimSpace(currentPassword) == "" || len(newPassword) < adminPasswordMinBytes || len(newPassword) > adminPasswordMaxBytes {
+			fail(c, http.StatusBadRequest, errors.New("current password is required; new password must be 12 to 72 bytes"))
 			return
 		}
 		userValue, exists := c.Get("sunapi_admin_user")
@@ -265,13 +295,97 @@ func adminBearerToken(c *gin.Context) (string, bool) {
 
 func validateAdminCredentials(payload adminCredentialsPayload, setup bool) (string, string, bool) {
 	password := payload.Password
-	if password == "" {
+	if len(password) == 0 || len(password) > adminPasswordMaxBytes {
 		return "", "", false
 	}
-	if setup && len(password) < 8 {
+	if setup && len(password) < adminPasswordMinBytes {
 		return "", "", false
 	}
 	return "admin", password, true
+}
+
+func setupRequestAllowed(c *gin.Context, suppliedToken string) bool {
+	configuredToken := strings.TrimSpace(os.Getenv("SUNAPI_SETUP_TOKEN"))
+	if configuredToken != "" {
+		want := sha256.Sum256([]byte(configuredToken))
+		got := sha256.Sum256([]byte(strings.TrimSpace(suppliedToken)))
+		return subtle.ConstantTimeCompare(want[:], got[:]) == 1
+	}
+	return requestPeerIsLoopback(c.Request)
+}
+
+func requestPeer(request *http.Request) string {
+	if request == nil {
+		return "unknown"
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(request.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(request.RemoteAddr)
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		return ip.String()
+	}
+	return "unknown"
+}
+
+func requestPeerIsLoopback(request *http.Request) bool {
+	ip := net.ParseIP(requestPeer(request))
+	return ip != nil && ip.IsLoopback()
+}
+
+func loginPeerBlocked(peer string, now time.Time) bool {
+	loginFailures.Lock()
+	defer loginFailures.Unlock()
+	valid := retainRecentFailures(loginFailures.byPeer[peer], now)
+	loginFailures.byPeer[peer] = valid
+	return len(valid) >= loginFailureLimit
+}
+
+func recordLoginFailure(peer string, now time.Time) {
+	loginFailures.Lock()
+	defer loginFailures.Unlock()
+	valid := retainRecentFailures(loginFailures.byPeer[peer], now)
+	loginFailures.byPeer[peer] = append(valid, now)
+	for candidate, failures := range loginFailures.byPeer {
+		if len(retainRecentFailures(failures, now)) == 0 {
+			delete(loginFailures.byPeer, candidate)
+		}
+	}
+	for len(loginFailures.byPeer) > loginFailurePeerLimit {
+		oldestPeer := ""
+		var oldestFailure time.Time
+		for candidate, failures := range loginFailures.byPeer {
+			if len(failures) == 0 {
+				delete(loginFailures.byPeer, candidate)
+				continue
+			}
+			if oldestPeer == "" || failures[0].Before(oldestFailure) {
+				oldestPeer = candidate
+				oldestFailure = failures[0]
+			}
+		}
+		if oldestPeer == "" {
+			break
+		}
+		delete(loginFailures.byPeer, oldestPeer)
+	}
+}
+
+func clearLoginFailures(peer string) {
+	loginFailures.Lock()
+	delete(loginFailures.byPeer, peer)
+	loginFailures.Unlock()
+}
+
+func retainRecentFailures(failures []time.Time, now time.Time) []time.Time {
+	cutoff := now.Add(-loginFailureWindow)
+	valid := failures[:0]
+	for _, failedAt := range failures {
+		if failedAt.After(cutoff) {
+			valid = append(valid, failedAt)
+		}
+	}
+	return valid
 }
 
 func hashAdminPassword(password string) (string, error) {
@@ -305,7 +419,7 @@ func startAdminSession(c *gin.Context, store *Store, user AdminUser) (string, er
 		Expires:  expires,
 		MaxAge:   int(adminSessionTTL.Seconds()),
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		Secure:   requestIsHTTPS(c),
 	})
 	return token, nil
@@ -319,7 +433,7 @@ func clearAdminSessionCookie(c *gin.Context) {
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		Secure:   requestIsHTTPS(c),
 	})
 }

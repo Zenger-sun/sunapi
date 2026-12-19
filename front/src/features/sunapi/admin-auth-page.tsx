@@ -39,6 +39,7 @@ export function AdminAuthPage({ mode }: AdminAuthPageProps) {
   const { auth } = useAuthStore()
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [setupToken, setSetupToken] = useState('')
   const [errorText, setErrorText] = useState('')
 
   const isSetup = mode === 'setup'
@@ -47,6 +48,7 @@ export function AdminAuthPage({ mode }: AdminAuthPageProps) {
     setErrorText('')
     setPassword('')
     setConfirmPassword('')
+    setSetupToken('')
   }, [mode])
 
   const copy = useMemo(
@@ -90,8 +92,12 @@ export function AdminAuthPage({ mode }: AdminAuthPageProps) {
       )
       return
     }
-    if (isSetup && nextPassword.length < 8) {
-      setErrorText(t('Admin password must be at least 8 characters'))
+    if (isSetup && new TextEncoder().encode(nextPassword).length < 12) {
+      setErrorText(t('Admin password must contain at least 12 bytes'))
+      return
+    }
+    if (new TextEncoder().encode(nextPassword).length > 72) {
+      setErrorText(t('Admin password must be at most 72 bytes'))
       return
     }
     if (isSetup && nextPassword !== confirmPassword.trim()) {
@@ -102,6 +108,7 @@ export function AdminAuthPage({ mode }: AdminAuthPageProps) {
     mutation.mutate({
       username: ADMIN_USERNAME,
       password: nextPassword,
+      ...(isSetup && setupToken.trim() ? { setup_token: setupToken.trim() } : {}),
     })
   }
 
@@ -177,13 +184,33 @@ export function AdminAuthPage({ mode }: AdminAuthPageProps) {
                 autoComplete={isSetup ? 'new-password' : 'current-password'}
                 placeholder={
                   isSetup
-                    ? t('At least 8 characters')
+                    ? t('At least 12 bytes, at most 72 bytes')
                     : t('Please enter the admin password')
                 }
                 onChange={(event) => setPassword(event.target.value)}
                 disabled={loading}
               />
             </div>
+
+            {isSetup && (
+              <div className='space-y-2'>
+                <Label htmlFor='admin-setup-token'>
+                  {t('Remote setup token, when required')}
+                </Label>
+                <Input
+                  id='admin-setup-token'
+                  type='password'
+                  value={setupToken}
+                  autoComplete='off'
+                  placeholder={t('SUNAPI_SETUP_TOKEN')}
+                  onChange={(event) => setSetupToken(event.target.value)}
+                  disabled={loading}
+                />
+                <p className='text-muted-foreground text-xs'>
+                  {t('Remote first-time setup requires the token configured on the server. Local loopback setup can leave this empty.')}
+                </p>
+              </div>
+            )}
 
             {isSetup && (
               <div className='space-y-2'>

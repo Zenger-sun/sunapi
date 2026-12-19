@@ -58,8 +58,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to resolve data directory: %v", err)
 	}
-	if err := os.MkdirAll(dataDir, 0755); err != nil {
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		log.Fatalf("failed to create data directory: %v", err)
+	}
+	if err := os.Chmod(dataDir, 0700); err != nil {
+		log.Fatalf("failed to secure data directory: %v", err)
 	}
 
 	store, err := sunapi.OpenStore(filepath.Join(dataDir, "sunapi.db"))
