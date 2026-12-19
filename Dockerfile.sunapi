@@ -8,6 +8,7 @@ RUN npm run build
 FROM golang:1.26-bookworm AS backend
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
+COPY backend/third_party/stubs/ ./third_party/stubs/
 RUN go mod download
 COPY backend/ ./
 RUN rm -rf internal/sunstatic/dist && mkdir -p internal/sunstatic/dist
