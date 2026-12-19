@@ -14,7 +14,7 @@ printf 'SUNAPI_SETUP_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env
 docker compose -f docker-compose.sunapi.yml up -d --build
 ```
 
-The Docker Compose service publishes host port `18317` on all interfaces and forwards it to port `8317` in the container. Put a TLS reverse proxy in front of it before exposing the service publicly. Visit `/setup` for first-time admin setup and enter the `SUNAPI_SETUP_TOKEN` value from `.env`. Change the default admin password to a unique passphrase of at least 12 bytes. The token only protects first-time setup. Keep it configured until the admin has been initialized. It can then be removed from `.env`.
+The Docker Compose service publishes host port `8317` and forwards it to port `8317` in the container. Put a TLS reverse proxy in front of it and restrict direct public access to port `8317`. Visit `/setup` for first-time admin setup and enter the `SUNAPI_SETUP_TOKEN` value from `.env`. Change the default admin password to a unique passphrase of at least 12 bytes. The token only protects first-time setup. Keep it configured until the admin has been initialized. It can then be removed from `.env`.
 
 The named `sunapi-data` volume contains sensitive account tokens and the database. Back it up as a secret and restrict access to it. To apply updates, rebuild the image and keep this volume.
 
