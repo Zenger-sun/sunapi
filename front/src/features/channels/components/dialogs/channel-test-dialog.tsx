@@ -218,7 +218,7 @@ export function ChannelTestDialog({
   onOpenChange,
 }: ChannelTestDialogProps) {
   const { t } = useTranslation()
-  const { currentRow } = useChannels()
+  const { currentRow, setOpen } = useChannels()
   const [endpointType, setEndpointType] = useState('auto')
   const [isStreamTest, setIsStreamTest] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
@@ -539,59 +539,77 @@ export function ChannelTestDialog({
           </DialogHeader>
 
           <div className='max-h-[78vh] space-y-4 overflow-y-auto py-4 pr-1'>
-            <div className='grid gap-4 md:grid-cols-2'>
-              <div className='grid gap-2'>
-                <Label htmlFor='endpoint-type'>{t('Endpoint Type')}</Label>
-                <Select
-                  items={[
-                    ...endpointTypeOptions.map((option) => {
-                      const itemValue = option.value
-                      return { value: itemValue, label: t(option.label) }
-                    }),
-                  ]}
-                  value={endpointType}
-                  onValueChange={(v) => v !== null && setEndpointType(v)}
-                >
-                  <SelectTrigger id='endpoint-type'>
-                    <SelectValue placeholder={t('Auto detect (default)')} />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      {endpointTypeOptions.map((option) => {
-                        const itemValue = option.value
-                        return (
-                          <SelectItem key={itemValue} value={itemValue}>
-                            {t(option.label)}
-                          </SelectItem>
-                        )
-                      })}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <p className='text-muted-foreground text-xs'>
+            {currentRow.type === 57 ? (
+              <div className='flex flex-wrap items-center justify-between gap-3'>
+                <p className='text-muted-foreground max-w-sm text-xs'>
                   {t(
-                    'Override the endpoint used for testing. Leave empty to auto detect.'
+                    'CPA tests the first Codex account with a short chat request. Testing consumes quota.'
                   )}
                 </p>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  disabled={isAnyTesting}
+                  onClick={() => setOpen('fetch-models')}
+                >
+                  {t('Fetch Codex account models')}
+                </Button>
               </div>
-              <div className='grid gap-2'>
-                <Label htmlFor='stream-toggle'>{t('Stream Mode')}</Label>
-                <div className='flex items-center gap-2'>
-                  <Switch
-                    id='stream-toggle'
-                    checked={isStreamTest}
-                    onCheckedChange={setIsStreamTest}
-                    disabled={streamDisabled}
-                  />
-                  <span className='text-sm'>
-                    {isStreamTest ? t('Enabled') : t('Disabled')}
-                  </span>
+            ) : (
+              <div className='grid gap-4 md:grid-cols-2'>
+                <div className='grid gap-2'>
+                  <Label htmlFor='endpoint-type'>{t('Endpoint Type')}</Label>
+                  <Select
+                    items={[
+                      ...endpointTypeOptions.map((option) => {
+                        const itemValue = option.value
+                        return { value: itemValue, label: t(option.label) }
+                      }),
+                    ]}
+                    value={endpointType}
+                    onValueChange={(v) => v !== null && setEndpointType(v)}
+                  >
+                    <SelectTrigger id='endpoint-type'>
+                      <SelectValue placeholder={t('Auto detect (default)')} />
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {endpointTypeOptions.map((option) => {
+                          const itemValue = option.value
+                          return (
+                            <SelectItem key={itemValue} value={itemValue}>
+                              {t(option.label)}
+                            </SelectItem>
+                          )
+                        })}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Override the endpoint used for testing. Leave empty to auto detect.'
+                    )}
+                  </p>
                 </div>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Enable streaming mode for the test request.')}
-                </p>
+                <div className='grid gap-2'>
+                  <Label htmlFor='stream-toggle'>{t('Stream Mode')}</Label>
+                  <div className='flex items-center gap-2'>
+                    <Switch
+                      id='stream-toggle'
+                      checked={isStreamTest}
+                      onCheckedChange={setIsStreamTest}
+                      disabled={streamDisabled}
+                    />
+                    <span className='text-sm'>
+                      {isStreamTest ? t('Enabled') : t('Disabled')}
+                    </span>
+                  </div>
+                  <p className='text-muted-foreground text-xs'>
+                    {t('Enable streaming mode for the test request.')}
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className='space-y-3 max-sm:has-[div[role="toolbar"]]:pb-16'>
               <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>

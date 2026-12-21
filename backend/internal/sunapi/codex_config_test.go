@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v7/internal/watcher/synthesizer"
 	sdkauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/auth"
 )
 
@@ -87,6 +88,10 @@ func TestConfigWriterSyncsCodexPoolWithPrivateFilesAndPreservesExternalAuth(t *t
 		}
 		if credential["sunapi_group"] != "team" {
 			t.Fatalf("sunapi_group = %v, want team", credential["sunapi_group"])
+		}
+		reloaded := synthesizer.SynthesizeAuthFile(&synthesizer.SynthesisContext{AuthDir: authDir}, filepath.Join(authDir, entry.Name()), data)
+		if len(reloaded) != 1 || reloaded[0].ID != entry.Name() || reloaded[0].Attributes["sunapi_group"] != "team" || reloaded[0].Attributes["weight"] != "2" {
+			t.Fatal("hot reload lost the Codex account ID, group or weight")
 		}
 		info, err := os.Stat(filepath.Join(authDir, entry.Name()))
 		if err != nil {
@@ -273,5 +278,50 @@ func TestCodexChannelRejectsCredentialMissingRequiredFieldsBeforeSave(t *testing
 	})
 	if err == nil || !strings.Contains(err.Error(), "access_token and account_id") {
 		t.Fatalf("error = %v, want missing Codex fields to be reported", err)
+	}
+}
+
+func TestCodexModelEditKeepsRefreshButHonorsNewCredentials(t *testing.T) {
+	writer := &ConfigWriter{authDir: t.TempDir()}
+	channel := Channel{ID: 11, Type: codexChannelType, Enabled: true, Models: "original",
+		APIKey: `{"account_id":"acct","access_token":"initial","refresh_token":"first"}`}
+	syncAndRead := func() (string, map[string]any) {
+		t.Helper()
+		if err := writer.syncCodexCredentials([]Channel{channel}); err != nil {
+			t.Fatal(err)
+		}
+		files, err := os.ReadDir(writer.authDir)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("expected one managed credential, got %d: %v", len(files), err)
+		}
+		path := filepath.Join(writer.authDir, files[0].Name())
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		return path, fields
+	}
+	path, fields := syncAndRead()
+	fields["access_token"], fields["refresh_token"] = "live", "rotated"
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateFile(path, raw); err != nil {
+		t.Fatal(err)
+	}
+	channel.Models = "updated"
+	_, fields = syncAndRead()
+	if fields["access_token"] != "live" || fields["refresh_token"] != "rotated" || fields["sunapi_models"] != "updated" {
+		t.Fatal("changing models discarded the CPA refresh or lost the model edit")
+	}
+	channel.APIKey = `{"account_id":"acct","access_token":"replacement"}`
+	_, fields = syncAndRead()
+	if fields["access_token"] != "replacement" || fields["refresh_token"] != "" {
+		t.Fatal("explicit credential replacement did not take effect")
 	}
 }

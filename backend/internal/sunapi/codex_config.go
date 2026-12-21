@@ -9,9 +9,49 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	codexauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
 )
+
+func codexChannelAuthID(channelID int64, credential *codexauth.CodexTokenStorage, index int) string {
+	seed := strings.Join([]string{fmt.Sprint(channelID), credential.AccountID, credential.Email, fmt.Sprint(index)}, "\x00")
+	digest := sha256.Sum256([]byte(seed))
+	return "sunapi-channel-" + fmt.Sprint(channelID) + "-" + hex.EncodeToString(digest[:8]) + ".json"
+}
+
+// CPA refreshes the runtime file independently of SQLite. Keep that refresh
+// across model edits, but let an explicit credential replacement take effect.
+func codexCredentialForSync(path string, channelID int64, saved *codexauth.CodexTokenStorage, source string) (*codexauth.CodexTokenStorage, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return saved, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var current struct {
+		codexauth.CodexTokenStorage
+		ChannelID int64  `json:"sunapi_channel_id"`
+		Source    string `json:"sunapi_credential_source"`
+	}
+	if json.Unmarshal(data, &current) != nil || current.ChannelID != channelID ||
+		current.Type != "codex" || current.AccountID != saved.AccountID || current.AccessToken == "" {
+		return saved, nil
+	}
+	if current.Source == source {
+		return &current.CodexTokenStorage, nil
+	}
+	// Legacy files lack a source marker. Keep a newer, dated CPA refresh.
+	if current.Source == "" {
+		refreshed, refreshErr := time.Parse(time.RFC3339, current.LastRefresh)
+		original, originalErr := time.Parse(time.RFC3339, saved.LastRefresh)
+		if refreshErr == nil && originalErr == nil && refreshed.After(original) {
+			return &current.CodexTokenStorage, nil
+		}
+	}
+	return saved, nil
+}
 
 func (w *ConfigWriter) syncCodexCredentials(channels []Channel) error {
 	if strings.TrimSpace(w.authDir) == "" {
@@ -36,26 +76,35 @@ func (w *ConfigWriter) syncCodexCredentials(channels []Channel) error {
 			if strings.TrimSpace(credential.AccessToken) == "" || strings.TrimSpace(credential.AccountID) == "" {
 				return fmt.Errorf("channel %d credential %d must include an access token and account ID", channel.ID, index+1)
 			}
-			seed := strings.Join([]string{fmt.Sprint(channel.ID), credential.AccountID, credential.Email, fmt.Sprint(index)}, "\x00")
-			digest := sha256.Sum256([]byte(seed))
-			name := "sunapi-channel-" + fmt.Sprint(channel.ID) + "-" + hex.EncodeToString(digest[:8]) + ".json"
+			name := codexChannelAuthID(channel.ID, credential, index)
 			wanted[name] = struct{}{}
+			path := filepath.Join(w.authDir, name)
+			original, err := json.Marshal(credential)
+			if err != nil {
+				return err
+			}
+			source := fmt.Sprintf("%x", sha256.Sum256(original))
+			current, err := codexCredentialForSync(path, channel.ID, credential, source)
+			if err != nil {
+				return err
+			}
 			metadata := map[string]any{
-				"sunapi_channel_id": channel.ID,
-				"sunapi_group":      normalizeGroupName(channel.Group),
-				"sunapi_models":     strings.Join(modelList(channel.Models), ","),
-				"priority":          channel.Priority,
-				"weight":            max(1, channel.Weight),
-				"disabled":          !channel.Enabled,
+				"sunapi_channel_id":        channel.ID,
+				"sunapi_credential_source": source,
+				"sunapi_group":             normalizeGroupName(channel.Group),
+				"sunapi_models":            strings.Join(modelList(channel.Models), ","),
+				"priority":                 channel.Priority,
+				"weight":                   max(1, channel.Weight),
+				"disabled":                 !channel.Enabled,
 			}
 			if strings.TrimSpace(channel.Name) != "" {
 				metadata["label"] = strings.TrimSpace(channel.Name)
 			}
-			raw, err := marshalCodexCredential(credential, metadata)
+			raw, err := marshalCodexCredential(current, metadata)
 			if err != nil {
 				return fmt.Errorf("marshal channel %d Codex credential: %w", channel.ID, err)
 			}
-			if err := writePrivateFile(filepath.Join(w.authDir, name), raw); err != nil {
+			if err := writePrivateFile(path, raw); err != nil {
 				return err
 			}
 		}

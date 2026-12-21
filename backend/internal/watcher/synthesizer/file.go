@@ -184,6 +184,13 @@ func synthesizeFileAuths(ctx *SynthesisContext, fullPath string, data []byte) []
 	ApplyAuthExcludedModelsMeta(a, cfg, perAccountExcluded, "oauth")
 	// For codex auth files, extract plan_type from the JWT id_token.
 	if provider == "codex" {
+		// Keep the same routing attributes as the initial file token store load.
+		if group, ok := metadata["sunapi_group"].(string); ok {
+			a.Attributes["sunapi_group"] = strings.TrimSpace(group)
+			if weight, ok := metadata["weight"].(float64); ok {
+				a.Attributes["weight"] = strconv.Itoa(int(weight))
+			}
+		}
 		if idTokenRaw, ok := metadata["id_token"].(string); ok && strings.TrimSpace(idTokenRaw) != "" {
 			if claims, errParse := codex.ParseJWTToken(idTokenRaw); errParse == nil && claims != nil {
 				if pt := strings.TrimSpace(claims.CodexAuthInfo.ChatgptPlanType); pt != "" {

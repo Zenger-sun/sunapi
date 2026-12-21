@@ -99,7 +99,7 @@ func main() {
 		WithServerOptions(
 			sdkapi.WithMiddleware(sunapi.BlockBundledManagementRoutes()),
 			sdkapi.WithRouterConfigurator(func(engine *gin.Engine, base *handlers.BaseAPIHandler, _ *config.Config) {
-				sunapi.RegisterRoutes(engine, store, writer)
+				sunapi.RegisterRoutes(engine, store, writer, base.AuthManager)
 				sunapi.RegisterPlaygroundRoutes(engine, store, base)
 				if distFS != nil {
 					sunapi.RegisterFrontend(engine, distFS)

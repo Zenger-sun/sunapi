@@ -263,8 +263,11 @@ export function ChannelMutateDrawer({
 
   // Get all models list
   const allModelsList = useMemo(
-    () => allModelsData?.data?.map((model) => model.id).filter(Boolean) || [],
-    [allModelsData]
+    () =>
+      currentType === 57
+        ? []
+        : allModelsData?.data?.map((model) => model.id).filter(Boolean) || [],
+    [allModelsData, currentType]
   )
 
   // Get basic models for the current channel type
@@ -481,13 +484,13 @@ export function ChannelMutateDrawer({
   const handleFetchModels = useCallback(async () => {
     const type = form.getValues('type')
 
-    if (!MODEL_FETCHABLE_TYPES.has(type)) {
+    if (type !== 57 && !MODEL_FETCHABLE_TYPES.has(type)) {
       toast.error(t('This channel type does not support fetching models'))
       return
     }
 
     // For creation mode, validate key before opening dialog
-    if (!isEditing) {
+    if (!isEditing || (type === 57 && currentRow?.type !== 57)) {
       const key = form.getValues('key')
       if (!key?.trim()) {
         toast.error(t('Please enter API key first'))
@@ -496,7 +499,7 @@ export function ChannelMutateDrawer({
     }
 
     setFetchModelsDialogOpen(true)
-  }, [isEditing, form, t])
+  }, [isEditing, currentRow?.type, form, t])
 
   const createModeFetcher = useCallback(async (): Promise<string[]> => {
     const response = await fetchModels({
@@ -584,6 +587,8 @@ export function ChannelMutateDrawer({
   // Handle successful submission
   const handleSuccess = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    queryClient.invalidateQueries({ queryKey: ['playground-models'] })
+    queryClient.invalidateQueries({ queryKey: ['channel_models'] })
     if (channelId) {
       queryClient.invalidateQueries({
         queryKey: channelsQueryKeys.detail(channelId),
@@ -642,12 +647,7 @@ export function ChannelMutateDrawer({
 
       await channelMutation.mutateAsync(data)
     },
-    [
-      isEditing,
-      form,
-      channelMutation,
-      t,
-    ]
+    [isEditing, form, channelMutation]
   )
 
   const handleAdvancedSettingsOpenChange = useCallback((nextOpen: boolean) => {
@@ -1609,7 +1609,9 @@ export function ChannelMutateDrawer({
                                   <Input
                                     readOnly
                                     value={channelKey ?? ''}
-                                    placeholder={t('Hidden, click reveal to view')}
+                                    placeholder={t(
+                                      'Hidden, click reveal to view'
+                                    )}
                                     className='font-mono'
                                   />
                                 </div>
@@ -1840,39 +1842,48 @@ export function ChannelMutateDrawer({
                               {t('Quick actions')}
                             </p>
                             <p className='text-muted-foreground text-xs'>
-                              {t(
-                                'Use presets or upstream discovery to populate the model list faster.'
-                              )}
+                              {currentType === 57
+                                ? t(
+                                    'Model discovery and testing use the first Codex account in this channel.'
+                                  )
+                                : t(
+                                    'Use presets or upstream discovery to populate the model list faster.'
+                                  )}
                             </p>
                           </div>
                           <div className='flex flex-wrap gap-2'>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='sm'
-                              onClick={handleFillRelatedModels}
-                              disabled={!basicModels.length}
-                            >
-                              <FileText
-                                className='mr-2 h-4 w-4'
-                                aria-hidden='true'
-                              />
-                              {t('Fill Related Models')}
-                            </Button>
-                            <Button
-                              type='button'
-                              variant='outline'
-                              size='sm'
-                              onClick={handleFillAllModels}
-                              disabled={!allModelsList.length}
-                            >
-                              <Plus
-                                className='mr-2 h-4 w-4'
-                                aria-hidden='true'
-                              />
-                              {t('Fill All Models')}
-                            </Button>
-                            {MODEL_FETCHABLE_TYPES.has(currentType) && (
+                            {currentType !== 57 && (
+                              <>
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='sm'
+                                  onClick={handleFillRelatedModels}
+                                  disabled={!basicModels.length}
+                                >
+                                  <FileText
+                                    className='mr-2 h-4 w-4'
+                                    aria-hidden='true'
+                                  />
+                                  {t('Fill Related Models')}
+                                </Button>
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='sm'
+                                  onClick={handleFillAllModels}
+                                  disabled={!allModelsList.length}
+                                >
+                                  <Plus
+                                    className='mr-2 h-4 w-4'
+                                    aria-hidden='true'
+                                  />
+                                  {t('Fill All Models')}
+                                </Button>
+                              </>
+                            )}
+                            {(currentType === 57 ||
+                              MODEL_FETCHABLE_TYPES.has(currentType)) && (
                               <Button
                                 type='button'
                                 variant='outline'
@@ -1883,7 +1894,9 @@ export function ChannelMutateDrawer({
                                   className='mr-2 h-4 w-4'
                                   aria-hidden='true'
                                 />
-                                {t('Fetch from Upstream')}
+                                {currentType === 57
+                                  ? t('Fetch Codex account models')
+                                  : t('Fetch from Upstream')}
                               </Button>
                             )}
                             <Button
@@ -1933,7 +1946,6 @@ export function ChannelMutateDrawer({
                           )}
                         </div>
                       </div>
-
 
                       <div className='border-border/60 rounded-lg border p-4'>
                         <FormField
@@ -2057,15 +2069,15 @@ export function ChannelMutateDrawer({
         }}
         redirectModels={[]}
         redirectSourceModels={[]}
-        customFetcher={!isEditing ? createModeFetcher : undefined}
-        channelName={!isEditing ? currentName?.trim() : undefined}
-        existingModelsOverride={
-          !isEditing
-            ? parseModelsString(form.getValues('models') || '')
+        channelType={currentType}
+        customFetcher={
+          !isEditing || (currentType === 57 && form.getValues('key')?.trim())
+            ? createModeFetcher
             : undefined
         }
+        channelName={currentName?.trim()}
+        existingModelsOverride={currentModelsArray}
       />
-
     </>
   )
 }

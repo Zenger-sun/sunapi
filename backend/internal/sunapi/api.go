@@ -23,6 +23,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers/openai"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -77,7 +78,7 @@ func routeModelBaseName(model string) string {
 	return model
 }
 
-func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
+func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter, manager *coreauth.Manager) {
 	if engine == nil || store == nil {
 		return
 	}
@@ -468,17 +469,21 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 			return
 		}
 		isStream, _ := strconv.ParseBool(c.Query("stream"))
-		result, err := testLocalChannel(c.Request.Context(), store, id, channelTestOptions{
+		result, err := testLocalChannel(c.Request.Context(), store, manager, id, channelTestOptions{
 			Model:        c.Query("model"),
 			EndpointType: c.Query("endpoint_type"),
 			Stream:       isStream,
 		})
 		if err != nil {
-			c.JSON(http.StatusOK, gin.H{
+			failure := gin.H{
 				"success": false,
 				"message": err.Error(),
 				"data":    nil,
-			})
+			}
+			if errors.Is(err, errCodexModelUnavailable) {
+				failure["error_code"] = "model_not_in_accessible_catalog"
+			}
+			c.JSON(http.StatusOK, failure)
 			return
 		}
 		ok(c, result)
@@ -494,7 +499,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 			if !channel.Enabled {
 				continue
 			}
-			if _, err := testLocalChannel(c.Request.Context(), store, channel.ID, channelTestOptions{}); err != nil {
+			if _, err := testLocalChannel(c.Request.Context(), store, manager, channel.ID, channelTestOptions{}); err != nil {
 				failures++
 			}
 		}
@@ -514,11 +519,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 			failCRUD(c, err)
 			return
 		}
-		models, err := fetchChannelModels(c.Request.Context(), ChannelMetadataPayload{
-			Type:    channel.Type,
-			BaseURL: channel.BaseURL,
-			APIKey:  channel.APIKey,
-		})
+		models, err := fetchSavedChannelModels(c.Request.Context(), manager, channel)
 		if err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -1715,16 +1716,30 @@ func handleChannelPatch(c *gin.Context, store *Store, writer *ConfigWriter) {
 	ok(c, channel)
 }
 
+func fetchSavedChannelModels(ctx context.Context, manager *coreauth.Manager, channel Channel) ([]string, error) {
+	if channel.Type == codexChannelType {
+		auth, err := codexRuntimeAccount(manager, channel)
+		if err != nil {
+			return nil, err
+		}
+		return fetchRuntimeCodexModels(ctx, auth)
+	}
+	return fetchChannelModels(ctx, ChannelMetadataPayload{Type: channel.Type, BaseURL: channel.BaseURL, APIKey: channel.APIKey})
+}
+
 func fetchChannelModels(ctx context.Context, payload ChannelMetadataPayload) ([]string, error) {
 	payload.Type = normalizeChannelType(payload.Type)
 	baseURL := strings.TrimRight(strings.TrimSpace(payload.BaseURL), "/")
-	apiKey := firstAPIKey(payload.APIKey)
 	if baseURL == "" {
 		baseURL = defaultBaseURLForType(payload.Type)
 	}
 	if baseURL == "" {
 		return nil, errors.New("base_url is required")
 	}
+	if payload.Type == codexChannelType {
+		return fetchCodexChannelModels(ctx, baseURL, payload.APIKey)
+	}
+	apiKey := firstAPIKey(payload.APIKey)
 	if apiKey == "" && payload.Type != 4 {
 		return nil, errors.New("api key is required")
 	}
@@ -1744,7 +1759,7 @@ type channelTestOptions struct {
 	Stream       bool
 }
 
-func testLocalChannel(ctx context.Context, store *Store, id int64, opts channelTestOptions) (gin.H, error) {
+func testLocalChannel(ctx context.Context, store *Store, manager *coreauth.Manager, id int64, opts channelTestOptions) (gin.H, error) {
 	channel, err := store.GetChannel(ctx, id, true)
 	if err != nil {
 		return nil, err
@@ -1760,15 +1775,7 @@ func testLocalChannel(ctx context.Context, store *Store, id int64, opts channelT
 	endpointType := normalizeChannelTestEndpoint(channel, model, opts.EndpointType)
 	start := time.Now()
 	if channel.Type == codexChannelType {
-		credentials, parseErr := parseCodexCredentialEntries(channel.APIKey)
-		if parseErr != nil || len(credentials) == 0 {
-			return nil, errors.New("Codex credential is invalid")
-		}
-		credential := credentials[0]
-		if strings.TrimSpace(credential.AccessToken) == "" || strings.TrimSpace(credential.AccountID) == "" {
-			return nil, errors.New("Codex credential must include an access token and account ID")
-		}
-		err = testCodexChannel(ctx, baseURL, credential.AccessToken, credential.AccountID, model)
+		err = testCodexChannel(ctx, manager, channel, model)
 	} else {
 		apiKey := firstAPIKey(channel.APIKey)
 		if apiKey == "" && normalizeChannelType(channel.Type) != 4 {
@@ -1848,24 +1855,6 @@ func runChannelTestRequest(ctx context.Context, channelType int, baseURL, apiKey
 			return testOpenAIChatChannel(ctx, channelType, baseURL, apiKey, model, stream)
 		}
 	}
-}
-
-func testCodexChannel(ctx context.Context, baseURL, accessToken, accountID, model string) error {
-	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/responses"
-	req, err := newJSONRequest(ctx, endpoint, gin.H{
-		"model":  model,
-		"input":  []gin.H{{"role": "user", "content": "hi"}},
-		"stream": true,
-	})
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Chatgpt-Account-Id", accountID)
-	req.Header.Set("Originator", "codex-tui")
-	req.Header.Set("User-Agent", "codex-tui/0.135.0")
-	return doChannelTestRequest(req)
 }
 
 func testOpenAIChatChannel(ctx context.Context, channelType int, baseURL, apiKey, model string, stream bool) error {
@@ -2098,19 +2087,8 @@ func applyLocalOption(ctx context.Context, store *Store, key, value string) erro
 }
 
 func syncChannelMetadata(ctx context.Context, payload ChannelMetadataPayload) ChannelMetadata {
-	payload.Type = normalizeChannelType(payload.Type)
-	baseURL := strings.TrimRight(strings.TrimSpace(payload.BaseURL), "/")
-	apiKey := firstAPIKey(payload.APIKey)
 	fallback := channelMetadataPreset(payload.Type)
-
-	if baseURL == "" {
-		baseURL = defaultBaseURLForType(payload.Type)
-	}
-	if baseURL == "" || (apiKey == "" && payload.Type != 4) {
-		return fallback
-	}
-
-	models, err := fetchProviderModels(ctx, payload.Type, baseURL, apiKey)
+	models, err := fetchChannelModels(ctx, payload)
 	if err != nil || len(models) == 0 {
 		return fallback
 	}
@@ -2520,13 +2498,8 @@ func channelMetadataPreset(channelType int) ChannelMetadata {
 			OutputPricePer1K: 0.00028,
 			Source:           "preset",
 		}
-	case 57:
-		return ChannelMetadata{
-			Models:           []string{"codex-mini-latest"},
-			InputPricePer1K:  0,
-			OutputPricePer1K: 0,
-			Source:           "preset",
-		}
+	case codexChannelType:
+		return ChannelMetadata{Models: []string{}, Source: "unavailable"}
 	default:
 		return ChannelMetadata{
 			Models:           []string{"gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"},

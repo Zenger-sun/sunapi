@@ -25,7 +25,7 @@ func TestAdminAuthProtectsManagementRoutes(t *testing.T) {
 	defer store.Close()
 
 	engine := gin.New()
-	RegisterRoutes(engine, store, nil)
+	RegisterRoutes(engine, store, nil, nil)
 
 	response := performJSON(engine, http.MethodGet, "/api/dashboard", nil, "")
 	if response.Code != http.StatusPreconditionRequired {
@@ -67,7 +67,7 @@ func TestAdminPasswordCanBeChanged(t *testing.T) {
 	defer store.Close()
 
 	engine := gin.New()
-	RegisterRoutes(engine, store, nil)
+	RegisterRoutes(engine, store, nil, nil)
 
 	setup := performJSON(engine, http.MethodPost, "/api/auth/setup", adminCredentialsPayload{
 		Username: "admin",
@@ -130,7 +130,7 @@ func TestAdminSetupRequiresLoopbackOrConfiguredToken(t *testing.T) {
 	}
 	defer store.Close()
 	engine := gin.New()
-	RegisterRoutes(engine, store, nil)
+	RegisterRoutes(engine, store, nil, nil)
 
 	request := httptest.NewRequest(http.MethodPost, "/api/auth/setup", bytes.NewBufferString(`{"username":"admin","password":"password12345"}`))
 	request.RemoteAddr = "198.51.100.20:32100"
@@ -159,7 +159,7 @@ func TestAdminSetupRejectsOversizedBody(t *testing.T) {
 	}
 	defer store.Close()
 	engine := gin.New()
-	RegisterRoutes(engine, store, nil)
+	RegisterRoutes(engine, store, nil, nil)
 
 	body := `{"password":"` + strings.Repeat("a", (64<<10)+1) + `"}`
 	request := httptest.NewRequest(http.MethodPost, "/api/auth/setup", strings.NewReader(body))
@@ -180,7 +180,7 @@ func TestAdminLoginRateLimit(t *testing.T) {
 	}
 	defer store.Close()
 	engine := gin.New()
-	RegisterRoutes(engine, store, nil)
+	RegisterRoutes(engine, store, nil, nil)
 	setup := performJSON(engine, http.MethodPost, "/api/auth/setup", adminCredentialsPayload{Username: "admin", Password: "password12345"}, "")
 	if setup.Code != http.StatusOK {
 		t.Fatalf("setup status = %d, body = %s", setup.Code, setup.Body.String())
@@ -228,7 +228,7 @@ func TestCodexOAuthRoutesRequireAdminAndStartPKCEFlow(t *testing.T) {
 	}
 	defer store.Close()
 	engine := gin.New()
-	RegisterRoutes(engine, store, nil)
+	RegisterRoutes(engine, store, nil, nil)
 
 	response := performJSON(engine, http.MethodPost, "/api/channel/codex/oauth/start", map[string]string{}, "")
 	if response.Code != http.StatusPreconditionRequired {

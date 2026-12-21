@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useMemo } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useId, useState, useMemo } from 'react'
+import { isAxiosError } from 'axios'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Search, Info, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -68,9 +69,21 @@ type FetchModelsDialogProps = {
   customFetcher?: () => Promise<string[]>
   existingModelsOverride?: string[]
   channelName?: string | null
+  channelType?: number
 }
 
-export function FetchModelsDialog({
+export function FetchModelsDialog(props: FetchModelsDialogProps) {
+  return props.open ? <OpenFetchModelsDialog {...props} /> : null
+}
+
+async function loadChannelModels(id: number | undefined): Promise<string[]> {
+  if (!id) return []
+  const response = await fetchUpstreamModels(id)
+  if (!response.success) throw new Error(response.message)
+  return Array.isArray(response.data) ? response.data : []
+}
+
+function OpenFetchModelsDialog({
   open,
   onOpenChange,
   onModelsSelected,
@@ -79,15 +92,14 @@ export function FetchModelsDialog({
   customFetcher,
   existingModelsOverride,
   channelName,
+  channelType,
 }: FetchModelsDialogProps) {
   const { t } = useTranslation()
   const { currentRow } = useChannels()
   const activeChannel = customFetcher ? null : currentRow
+  const isCodex = (channelType ?? activeChannel?.type) === 57
   const queryClient = useQueryClient()
-  const [isFetching, setIsFetching] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
-  const [fetchedModels, setFetchedModels] = useState<string[]>([])
-  const [selectedModels, setSelectedModels] = useState<string[]>([])
   const [searchKeyword, setSearchKeyword] = useState('')
 
   // Parse existing models
@@ -96,6 +108,28 @@ export function FetchModelsDialog({
       existingModelsOverride ?? parseModelsString(activeChannel?.models || ''),
     [existingModelsOverride, activeChannel?.models]
   )
+
+  const [selectedModels, setSelectedModels] = useState(existingModels)
+  // Keep each draft isolated. Unsaved credentials never belong in a query key.
+  const dialogId = useId()
+  const channelId = activeChannel?.id
+  const {
+    data: fetchedModels = [],
+    isFetching,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['channel-model-discovery', channelId, dialogId],
+    enabled: Boolean(activeChannel || customFetcher),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: customFetcher ?? (() => loadChannelModels(channelId)),
+  })
+  const errorMessage = isAxiosError<{ message?: string }>(error)
+    ? error.response?.data?.message || error.message
+    : error?.message
 
   // Categorize models with redirect models
   const modelCategories = useMemo(
@@ -128,45 +162,6 @@ export function FetchModelsDialog({
     })
   }, [fetchedModelSet, redirectSourceKeysSet, searchKeyword, selectedModels])
 
-  useEffect(() => {
-    if (open && (activeChannel || customFetcher)) {
-      handleFetchModels()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeChannel?.id, customFetcher])
-
-  const handleFetchModels = async () => {
-    if (!activeChannel && !customFetcher) return
-
-    setIsFetching(true)
-    try {
-      if (customFetcher) {
-        const list = await customFetcher()
-        setFetchedModels(list)
-        setSelectedModels(existingModels)
-        toast.success(t('Fetched {{count}} models', { count: list.length }))
-      } else {
-        const response = await fetchUpstreamModels(activeChannel!.id)
-        if (response.success) {
-          const list = Array.isArray(response.data) ? response.data : []
-          setFetchedModels(list)
-          setSelectedModels(existingModels)
-          toast.success(t('Fetched {{count}} models', { count: list.length }))
-        } else {
-          toast.error(response.message || t('Failed to fetch models'))
-          setFetchedModels([])
-        }
-      }
-    } catch (error: unknown) {
-      toast.error(
-        error instanceof Error ? error.message : t('Failed to fetch models')
-      )
-      setFetchedModels([])
-    } finally {
-      setIsFetching(false)
-    }
-  }
-
   const handleSave = async () => {
     // If onModelsSelected callback is provided, use it (form filling mode)
     if (onModelsSelected) {
@@ -183,10 +178,20 @@ export function FetchModelsDialog({
       const modelsString = selectedModels.join(',')
       const response = await updateChannel(activeChannel.id, {
         models: modelsString,
+        ...(isCodex &&
+        activeChannel.test_model &&
+        !selectedModels.includes(activeChannel.test_model)
+          ? { test_model: '' }
+          : {}),
       })
       if (response.success) {
         toast.success(t('Models updated successfully'))
         queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+        queryClient.invalidateQueries({
+          queryKey: channelsQueryKeys.detail(activeChannel.id),
+        })
+        queryClient.invalidateQueries({ queryKey: ['channel_models'] })
+        queryClient.invalidateQueries({ queryKey: ['playground-models'] })
         onOpenChange(false)
       } else {
         toast.error(response.message || t('Failed to update models'))
@@ -201,9 +206,6 @@ export function FetchModelsDialog({
   }
 
   const handleClose = () => {
-    setFetchedModels([])
-    setSelectedModels([])
-    setSearchKeyword('')
     onOpenChange(false)
   }
 
@@ -395,12 +397,18 @@ export function FetchModelsDialog({
           <div className='flex items-center justify-center py-12'>
             <Loader2 className='text-muted-foreground h-8 w-8 animate-spin' />
           </div>
-        ) : fetchedModels.length === 0 && removedModels.length === 0 ? (
+        ) : error ||
+          (fetchedModels.length === 0 && removedModels.length === 0) ? (
           <div className='text-muted-foreground py-8 text-center'>
-            <p>{t('No models fetched yet.')}</p>
+            <p>
+              {errorMessage ||
+                (error
+                  ? t('Failed to fetch models')
+                  : t('No models fetched yet.'))}
+            </p>
             <Button
               className='mt-4'
-              onClick={handleFetchModels}
+              onClick={() => void refetch()}
               disabled={isFetching}
             >
               {t('Fetch Models')}
@@ -409,6 +417,24 @@ export function FetchModelsDialog({
         ) : (
           <>
             <div className='space-y-4'>
+              {isCodex && (
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <p className='text-muted-foreground max-w-sm text-xs'>
+                    {t(
+                      'Model discovery and testing use the first Codex account in this channel.'
+                    )}
+                  </p>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    disabled={!fetchedModels.length || isSaving}
+                    onClick={() => setSelectedModels(fetchedModels)}
+                  >
+                    {t('Replace selection with fetched models')}
+                  </Button>
+                </div>
+              )}
               {/* Search Bar */}
               <div className='relative'>
                 <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
@@ -503,7 +529,10 @@ export function FetchModelsDialog({
               >
                 {t('Cancel')}
               </Button>
-              <Button onClick={handleSave} disabled={isSaving}>
+              <Button
+                onClick={handleSave}
+                disabled={isSaving || (isCodex && !selectedModels.length)}
+              >
                 {isSaving && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
                 {isSaving ? t('Saving...') : t('Save Models')}
               </Button>

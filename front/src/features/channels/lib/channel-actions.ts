@@ -245,10 +245,17 @@ export async function handleTestChannel(
       }
       onTestComplete?.(true, response.data?.response_time)
     } else {
+      const message =
+        response.error_code === 'model_not_in_accessible_catalog'
+          ? i18next.t(
+              'This ChatGPT account cannot use {{model}}. Fetch models for this channel and select a listed model.',
+              { model: options?.testModel || i18next.t('Model') }
+            )
+          : response.message || i18next.t(ERROR_MESSAGES.TEST_FAILED)
       if (!options?.silent) {
-        toast.error(response.message || i18next.t(ERROR_MESSAGES.TEST_FAILED))
+        toast.error(message)
       }
-      onTestComplete?.(false, undefined, response.message, response.error_code)
+      onTestComplete?.(false, undefined, message, response.error_code)
     }
   } catch (_error: unknown) {
     const err = _error as { response?: { data?: { message?: string } } }
