@@ -258,6 +258,9 @@ func TestSingleCPAAccountPersistsAsOneRuntimeCredential(t *testing.T) {
 	if runtimeCredential["sunapi_channel_id"] != float64(channel.ID) || runtimeCredential["sunapi_group"] != "default" {
 		t.Fatalf("runtime credential routing metadata = %#v", runtimeCredential)
 	}
+	if runtimeCredential["sunapi_models"] != "gpt-5.5" {
+		t.Fatalf("runtime credential models = %#v, want gpt-5.5", runtimeCredential["sunapi_models"])
+	}
 }
 
 func TestCodexChannelRejectsCredentialMissingRequiredFieldsBeforeSave(t *testing.T) {

@@ -467,10 +467,6 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 		if !parsed {
 			return
 		}
-		if channel, err := store.GetChannel(c.Request.Context(), id, true); err == nil && channel.Type == codexChannelType {
-			fail(c, http.StatusNotImplemented, errors.New("Codex account health checks are not available through an official public API"))
-			return
-		}
 		isStream, _ := strconv.ParseBool(c.Query("stream"))
 		result, err := testLocalChannel(c.Request.Context(), store, id, channelTestOptions{
 			Model:        c.Query("model"),
@@ -1760,14 +1756,26 @@ func testLocalChannel(ctx context.Context, store *Store, id int64, opts channelT
 	if baseURL == "" {
 		return nil, errors.New("base_url is required")
 	}
-	apiKey := firstAPIKey(channel.APIKey)
-	if apiKey == "" && normalizeChannelType(channel.Type) != 4 {
-		return nil, errors.New("api key is required")
-	}
 	model := channelTestModel(channel, opts.Model)
 	endpointType := normalizeChannelTestEndpoint(channel, model, opts.EndpointType)
 	start := time.Now()
-	err = runChannelTestRequest(ctx, channel.Type, baseURL, apiKey, model, endpointType, opts.Stream)
+	if channel.Type == codexChannelType {
+		credentials, parseErr := parseCodexCredentialEntries(channel.APIKey)
+		if parseErr != nil || len(credentials) == 0 {
+			return nil, errors.New("Codex credential is invalid")
+		}
+		credential := credentials[0]
+		if strings.TrimSpace(credential.AccessToken) == "" || strings.TrimSpace(credential.AccountID) == "" {
+			return nil, errors.New("Codex credential must include an access token and account ID")
+		}
+		err = testCodexChannel(ctx, baseURL, credential.AccessToken, credential.AccountID, model)
+	} else {
+		apiKey := firstAPIKey(channel.APIKey)
+		if apiKey == "" && normalizeChannelType(channel.Type) != 4 {
+			return nil, errors.New("api key is required")
+		}
+		err = runChannelTestRequest(ctx, channel.Type, baseURL, apiKey, model, endpointType, opts.Stream)
+	}
 	responseTime := time.Since(start).Milliseconds()
 	if responseTime <= 0 {
 		responseTime = 1
@@ -1840,6 +1848,24 @@ func runChannelTestRequest(ctx context.Context, channelType int, baseURL, apiKey
 			return testOpenAIChatChannel(ctx, channelType, baseURL, apiKey, model, stream)
 		}
 	}
+}
+
+func testCodexChannel(ctx context.Context, baseURL, accessToken, accountID, model string) error {
+	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/responses"
+	req, err := newJSONRequest(ctx, endpoint, gin.H{
+		"model":  model,
+		"input":  []gin.H{{"role": "user", "content": "hi"}},
+		"stream": true,
+	})
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Chatgpt-Account-Id", accountID)
+	req.Header.Set("Originator", "codex-tui")
+	req.Header.Set("User-Agent", "codex-tui/0.135.0")
+	return doChannelTestRequest(req)
 }
 
 func testOpenAIChatChannel(ctx context.Context, channelType int, baseURL, apiKey, model string, stream bool) error {
@@ -2450,6 +2476,8 @@ func defaultBaseURLForType(channelType int) string {
 		return "https://api.deepseek.com"
 	case 48:
 		return "https://api.x.ai"
+	case codexChannelType:
+		return "https://chatgpt.com/backend-api/codex"
 	default:
 		return ""
 	}

@@ -43,6 +43,7 @@ func (w *ConfigWriter) syncCodexCredentials(channels []Channel) error {
 			metadata := map[string]any{
 				"sunapi_channel_id": channel.ID,
 				"sunapi_group":      normalizeGroupName(channel.Group),
+				"sunapi_models":     strings.Join(modelList(channel.Models), ","),
 				"priority":          channel.Priority,
 				"weight":            max(1, channel.Weight),
 				"disabled":          !channel.Enabled,

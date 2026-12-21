@@ -1812,6 +1812,8 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 			if authKind == "apikey" {
 				excluded = entry.ExcludedModels
 			}
+		} else if sunapiModels := buildSunAPICodexModels(a); len(sunapiModels) > 0 {
+			models = sunapiModels
 		}
 		models = applyExcludedModels(models, excluded)
 	case "kimi":
@@ -2334,6 +2336,41 @@ func buildCodexConfigModels(entry *config.CodexKey) []*ModelInfo {
 		return nil
 	}
 	return registry.WithCodexBuiltins(buildConfigModels(entry.Models, "openai", "openai"))
+}
+
+type sunapiCodexModel string
+
+func (m sunapiCodexModel) GetName() string  { return string(m) }
+func (m sunapiCodexModel) GetAlias() string { return string(m) }
+
+func buildSunAPICodexModels(auth *coreauth.Auth) []*ModelInfo {
+	if auth == nil || auth.Metadata == nil {
+		return nil
+	}
+	raw, ok := auth.Metadata["sunapi_models"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	models := make([]sunapiCodexModel, 0)
+	for _, value := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r' || r == '\t'
+	}) {
+		model := strings.TrimSpace(value)
+		if model == "" {
+			continue
+		}
+		key := strings.ToLower(model)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		models = append(models, sunapiCodexModel(model))
+	}
+	if len(models) == 0 {
+		return nil
+	}
+	return registry.WithCodexBuiltins(buildConfigModels(models, "openai", "openai"))
 }
 
 func rewriteModelInfoName(name, oldID, newID string) string {

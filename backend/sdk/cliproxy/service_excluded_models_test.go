@@ -68,6 +68,39 @@ func TestRegisterModelsForAuth_UsesPreMergedExcludedModelsAttribute(t *testing.T
 	}
 }
 
+func TestRegisterModelsForAuth_UsesSunAPICodexChannelModels(t *testing.T) {
+	service := &Service{}
+	auth := &coreauth.Auth{
+		ID:       "auth-sunapi-codex-model-list",
+		Provider: "codex",
+		Status:   coreauth.StatusActive,
+		Metadata: map[string]any{
+			"sunapi_models": "gpt-6.3-astra, gpt-5.5, gpt-6.3-astra",
+		},
+	}
+
+	modelRegistry := internalregistry.GetGlobalRegistry()
+	modelRegistry.UnregisterClient(auth.ID)
+	t.Cleanup(func() {
+		modelRegistry.UnregisterClient(auth.ID)
+	})
+
+	service.registerModelsForAuth(context.Background(), auth)
+
+	models := modelRegistry.GetModelsForClient(auth.ID)
+	seen := map[string]bool{}
+	for _, model := range models {
+		if model != nil {
+			seen[strings.TrimSpace(model.ID)] = true
+		}
+	}
+	for _, want := range []string{"gpt-6.3-astra", "gpt-5.5"} {
+		if !seen[want] {
+			t.Fatalf("SunAPI channel model %q was not registered for the Codex account", want)
+		}
+	}
+}
+
 func TestRegisterModelsForAuth_OpenAICompatibilityImageModelType(t *testing.T) {
 	service := &Service{
 		cfg: &config.Config{
