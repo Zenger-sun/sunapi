@@ -82,6 +82,8 @@ export type UsageLog = {
   created_at: number
   channel_id: number
   channel_name: string
+  account_id?: string
+  account_email?: string
   group: string
   model: string
   endpoint: string
@@ -133,6 +135,15 @@ export type DashboardData = {
   top_channels: Array<{
     id: number
     name: string
+    cost: number
+    tokens: number
+    requests: number
+  }>
+  top_accounts: Array<{
+    channel_id: number
+    channel_name: string
+    account_id?: string
+    account_email?: string
     cost: number
     tokens: number
     requests: number

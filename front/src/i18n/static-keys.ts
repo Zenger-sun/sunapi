@@ -26,6 +26,7 @@ export const STATIC_I18N_KEYS = [
   'Dashboard',
   'API Keys',
   'Usage Logs',
+  'Upstream account usage',
   'Settings',
   'Channels & Groups',
   'Model Square',

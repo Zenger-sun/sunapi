@@ -3388,6 +3388,7 @@
     "Requests (24h)": "Requests (24h)",
     "Requests / 24h": "Requests / 24h",
     "Requests per minute": "Requests per minute",
+    "Requests": "Requests",
     "requests served": "requests served",
     "Requests will be forwarded to this worker. Trailing slashes are removed automatically.": "Requests will be forwarded to this worker. Trailing slashes are removed automatically.",
     "Requests:": "Requests:",
@@ -4763,6 +4764,8 @@
     "Pick an aspect ratio first, then raise resolution to 2K or 4K when needed.": "Pick an aspect ratio first, then raise resolution to 2K or 4K when needed.",
     "Add reference images when editing or keeping a character consistent.": "Add reference images when editing or keeping a character consistent.",
     "Use a fixed seed to reproduce similar results when possible.": "Use a fixed seed to reproduce similar results when possible.",
-    "SunAPI": "SunAPI"
+    "SunAPI": "SunAPI",
+    "Upstream account usage": "Upstream account usage",
+    "{{count}} accounts": "{{count}} accounts"
   }
 }

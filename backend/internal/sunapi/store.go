@@ -209,6 +209,8 @@ func (s *Store) migrate(ctx context.Context) error {
 			created_at INTEGER NOT NULL,
 			channel_id INTEGER NOT NULL DEFAULT 0,
 			channel_name TEXT NOT NULL,
+			account_id TEXT NOT NULL DEFAULT '',
+			account_email TEXT NOT NULL DEFAULT '',
 			username TEXT NOT NULL DEFAULT 'local',
 			group_name TEXT NOT NULL,
 			model TEXT NOT NULL,
@@ -498,6 +500,15 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := s.ensureColumn(ctx, "usage_logs", "username", "TEXT NOT NULL DEFAULT 'local'"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "usage_logs", "account_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "usage_logs", "account_email", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_usage_logs_channel_account ON usage_logs(channel_id, account_id, account_email)`); err != nil {
 		return err
 	}
 	if err := s.ensureColumn(ctx, "agent_blueprints", "nodes", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
@@ -2857,11 +2868,13 @@ func (s *Store) InsertUsageLog(ctx context.Context, log UsageLog) error {
 		log.Username = "local"
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO usage_logs
-		(created_at, channel_id, channel_name, username, group_name, model, endpoint, prompt_tokens, completion_tokens, total_tokens, cost, duration_ms, status_code, error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(created_at, channel_id, channel_name, account_id, account_email, username, group_name, model, endpoint, prompt_tokens, completion_tokens, total_tokens, cost, duration_ms, status_code, error)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		log.CreatedAt,
 		log.ChannelID,
 		log.ChannelName,
+		log.AccountID,
+		log.AccountEmail,
 		log.Username,
 		log.Group,
 		log.Model,
@@ -2881,7 +2894,7 @@ func (s *Store) ListUsageLogs(ctx context.Context, limit int) ([]UsageLog, error
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, created_at, channel_id, channel_name, username, group_name, model, endpoint,
+	rows, err := s.db.QueryContext(ctx, `SELECT id, created_at, channel_id, channel_name, account_id, account_email, username, group_name, model, endpoint,
 		prompt_tokens, completion_tokens, total_tokens, cost, duration_ms, status_code, error
 		FROM usage_logs ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
@@ -2891,7 +2904,7 @@ func (s *Store) ListUsageLogs(ctx context.Context, limit int) ([]UsageLog, error
 	out := make([]UsageLog, 0)
 	for rows.Next() {
 		var log UsageLog
-		if err := rows.Scan(&log.ID, &log.CreatedAt, &log.ChannelID, &log.ChannelName, &log.Username, &log.Group, &log.Model, &log.Endpoint, &log.PromptTokens, &log.CompletionTokens, &log.TotalTokens, &log.Cost, &log.DurationMS, &log.StatusCode, &log.Error); err != nil {
+		if err := rows.Scan(&log.ID, &log.CreatedAt, &log.ChannelID, &log.ChannelName, &log.AccountID, &log.AccountEmail, &log.Username, &log.Group, &log.Model, &log.Endpoint, &log.PromptTokens, &log.CompletionTokens, &log.TotalTokens, &log.Cost, &log.DurationMS, &log.StatusCode, &log.Error); err != nil {
 			return nil, err
 		}
 		out = append(out, log)
@@ -2942,6 +2955,10 @@ func (s *Store) Dashboard(ctx context.Context) (Dashboard, error) {
 		return Dashboard{}, err
 	}
 	dashboard.TopChannels, err = s.topChannels(ctx)
+	if err != nil {
+		return Dashboard{}, err
+	}
+	dashboard.TopAccounts, err = s.topAccounts(ctx)
 	return dashboard, err
 }
 
@@ -2975,6 +2992,30 @@ func (s *Store) topChannels(ctx context.Context) ([]TopChannel, error) {
 	for rows.Next() {
 		var item TopChannel
 		if err := rows.Scan(&item.ID, &item.Name, &item.Cost, &item.Tokens, &item.Requests); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) topAccounts(ctx context.Context) ([]TopAccount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT channel_id, channel_name,
+		COALESCE(MAX(NULLIF(TRIM(account_id), '')), ''), COALESCE(MAX(NULLIF(TRIM(account_email), '')), ''),
+		COALESCE(SUM(cost), 0), COALESCE(SUM(total_tokens), 0), COALESCE(COUNT(*), 0)
+		FROM usage_logs
+		WHERE TRIM(account_id) <> '' OR TRIM(account_email) <> ''
+		GROUP BY channel_id, channel_name,
+			COALESCE(NULLIF(TRIM(account_id), ''), NULLIF(TRIM(account_email), ''))
+		ORDER BY SUM(cost) DESC, COUNT(*) DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]TopAccount, 0)
+	for rows.Next() {
+		var item TopAccount
+		if err := rows.Scan(&item.ChannelID, &item.ChannelName, &item.AccountID, &item.AccountEmail, &item.Cost, &item.Tokens, &item.Requests); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

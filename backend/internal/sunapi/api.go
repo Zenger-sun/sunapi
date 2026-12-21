@@ -23,6 +23,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers/openai"
+	log "github.com/sirupsen/logrus"
 )
 
 var startedAt = time.Now()
@@ -336,7 +337,8 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 			return
 		}
 		if err := refreshConfig(c.Request.Context(), writer); err != nil {
-			fail(c, http.StatusInternalServerError, err)
+			log.WithError(err).WithField("channel_id", channel.ID).Error("channel created but runtime configuration refresh failed")
+			fail(c, http.StatusInternalServerError, fmt.Errorf("channel %d was saved, but runtime configuration refresh failed: %w", channel.ID, err))
 			return
 		}
 		ok(c, channel)
@@ -433,7 +435,8 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter) {
 			return
 		}
 		if err := refreshConfig(c.Request.Context(), writer); err != nil {
-			fail(c, http.StatusInternalServerError, err)
+			log.WithError(err).WithField("channel_id", channel.ID).Error("channel created but runtime configuration refresh failed")
+			fail(c, http.StatusInternalServerError, fmt.Errorf("channel %d was saved, but runtime configuration refresh failed: %w", channel.ID, err))
 			return
 		}
 		ok(c, gin.H{"id": channel.ID})
@@ -1220,7 +1223,7 @@ func handleCompatUsageLogs(c *gin.Context, store *Store) {
 	queryArgs := append([]any{}, args...)
 	queryArgs = append(queryArgs, pageSize, (page-1)*pageSize)
 	rows, err := store.db.QueryContext(c.Request.Context(), `SELECT id, created_at, channel_id, channel_name,
-		username, group_name, model, endpoint, prompt_tokens, completion_tokens, total_tokens, cost, duration_ms,
+		account_id, account_email, username, group_name, model, endpoint, prompt_tokens, completion_tokens, total_tokens, cost, duration_ms,
 		status_code, error FROM usage_logs`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err)
@@ -1236,6 +1239,8 @@ func handleCompatUsageLogs(c *gin.Context, store *Store) {
 			&log.CreatedAt,
 			&log.ChannelID,
 			&log.ChannelName,
+			&log.AccountID,
+			&log.AccountEmail,
 			&log.Username,
 			&log.Group,
 			&log.Model,
@@ -1591,6 +1596,8 @@ func compatUsageLogRow(log UsageLog) gin.H {
 		"is_stream":           false,
 		"channel":             log.ChannelID,
 		"channel_name":        log.ChannelName,
+		"account_id":          log.AccountID,
+		"account_email":       log.AccountEmail,
 		"token_id":            0,
 		"group":               log.Group,
 		"ip":                  "127.0.0.1",
@@ -1637,20 +1644,29 @@ func handleChannelList(c *gin.Context, store *Store, allowKeyword bool) {
 func channelPayloadFromAddRequest(request AddChannelRequest) (ChannelPayload, error) {
 	payload := request.Channel
 	mode := strings.TrimSpace(request.Mode)
-	if mode == "batch" || mode == "multi_to_single" {
-		if payload.Type == codexChannelType {
-			credentials, err := parseCodexCredentialEntries(payload.APIKey)
-			if err != nil {
-				return payload, errors.New("batch Codex credentials must be valid JSON entries")
-			}
-			encoded, err := json.Marshal(credentials)
-			if err != nil {
-				return payload, errors.New("could not encode Codex credentials")
-			}
-			payload.APIKey = string(encoded)
-			payload.Key = string(encoded)
-			return payload, nil
+	if payload.Type == codexChannelType {
+		credentialInput := payload.APIKey
+		if strings.TrimSpace(credentialInput) == "" {
+			credentialInput = payload.Key
 		}
+		credentials, err := parseCodexCredentialEntries(credentialInput)
+		if err != nil {
+			return payload, errors.New("Codex credentials must be valid JSON entries")
+		}
+		for index, credential := range credentials {
+			if strings.TrimSpace(credential.AccessToken) == "" || strings.TrimSpace(credential.AccountID) == "" {
+				return payload, fmt.Errorf("Codex credential %d must include access_token and account_id", index+1)
+			}
+		}
+		encoded, err := json.Marshal(credentials)
+		if err != nil {
+			return payload, errors.New("could not encode Codex credentials")
+		}
+		payload.APIKey = string(encoded)
+		payload.Key = string(encoded)
+		return payload, nil
+	}
+	if mode == "batch" || mode == "multi_to_single" {
 		keys := modelList(payload.APIKey)
 		if len(keys) == 0 {
 			keys = modelList(payload.Key)

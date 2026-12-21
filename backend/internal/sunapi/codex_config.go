@@ -109,9 +109,13 @@ func parseCodexCredentialEntries(raw string) ([]*codexauth.CodexTokenStorage, er
 		return nil, fmt.Errorf("credential is empty")
 	}
 	var list []json.RawMessage
-	if strings.HasPrefix(raw, "[") {
-		if err := json.Unmarshal([]byte(raw), &list); err != nil {
-			return nil, err
+	if json.Valid([]byte(raw)) {
+		if strings.HasPrefix(raw, "[") {
+			if err := json.Unmarshal([]byte(raw), &list); err != nil {
+				return nil, err
+			}
+		} else {
+			list = []json.RawMessage{json.RawMessage(raw)}
 		}
 	} else if strings.Contains(raw, "\n") {
 		for _, line := range strings.Split(raw, "\n") {

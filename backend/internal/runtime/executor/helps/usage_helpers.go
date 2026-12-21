@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,9 @@ type UsageReporter struct {
 	source       string
 	reasoning    string
 	serviceTier  string
+	channelID    int64
+	accountID    string
+	accountEmail string
 	requestedAt  time.Time
 	ttftMu       sync.RWMutex
 	ttft         time.Duration
@@ -75,6 +79,11 @@ func NewUsageReporter(ctx context.Context, provider, model string, auth *cliprox
 	if auth != nil {
 		reporter.authID = auth.ID
 		reporter.authIndex = auth.EnsureIndex()
+		reporter.channelID = usageMetadataInt64(auth.Metadata, "sunapi_channel_id")
+		reporter.accountID = usageMetadataString(auth.Metadata, "account_id")
+		if kind, account := auth.AccountInfo(); kind == "oauth" {
+			reporter.accountEmail = strings.TrimSpace(account)
+		}
 	}
 	return reporter
 }
@@ -271,6 +280,9 @@ func (r *UsageReporter) buildRecordForModel(model string, detail usage.Detail, f
 		AuthType:        r.authType,
 		ReasoningEffort: r.reasoning,
 		ServiceTier:     r.serviceTier,
+		ChannelID:       r.channelID,
+		AccountID:       r.accountID,
+		AccountEmail:    r.accountEmail,
 		RequestedAt:     r.requestedAt,
 		Latency:         r.latency(),
 		TTFT:            r.ttftDuration(),
@@ -278,6 +290,33 @@ func (r *UsageReporter) buildRecordForModel(model string, detail usage.Detail, f
 		Fail:            fail,
 		Detail:          detail,
 	}
+}
+
+func usageMetadataString(metadata map[string]any, key string) string {
+	if metadata == nil {
+		return ""
+	}
+	value, ok := metadata[key]
+	if !ok || value == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(value))
+}
+
+func usageMetadataInt64(metadata map[string]any, key string) int64 {
+	value := usageMetadataString(metadata, key)
+	if value == "" {
+		return 0
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err == nil && parsed > 0 {
+		return parsed
+	}
+	parsedFloat, err := strconv.ParseFloat(value, 64)
+	if err != nil || parsedFloat <= 0 || parsedFloat != float64(int64(parsedFloat)) {
+		return 0
+	}
+	return int64(parsedFloat)
 }
 
 func extractServiceTierFromPayload(payload []byte) string {

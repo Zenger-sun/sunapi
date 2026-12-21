@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
 )
 
@@ -203,6 +204,28 @@ func TestUsageReporterBuildRecordIncludesLatency(t *testing.T) {
 	}
 	if record.Latency > 3*time.Second {
 		t.Fatalf("latency = %v, want <= 3s", record.Latency)
+	}
+}
+
+func TestUsageReporterIncludesSunAPIChannelAndAccountMetadata(t *testing.T) {
+	reporter := NewUsageReporter(context.Background(), "codex", "gpt-5.5", &cliproxyauth.Auth{
+		Provider: "codex",
+		Metadata: map[string]any{
+			"sunapi_channel_id": float64(42),
+			"account_id":        "acct-42",
+			"email":             "account@example.com",
+		},
+	})
+
+	record := reporter.buildRecord(usage.Detail{TotalTokens: 9}, false)
+	if record.ChannelID != 42 {
+		t.Fatalf("channel ID = %d, want 42", record.ChannelID)
+	}
+	if record.AccountID != "acct-42" {
+		t.Fatalf("account ID = %q, want acct-42", record.AccountID)
+	}
+	if record.AccountEmail != "account@example.com" {
+		t.Fatalf("account email = %q, want account@example.com", record.AccountEmail)
 	}
 }
 

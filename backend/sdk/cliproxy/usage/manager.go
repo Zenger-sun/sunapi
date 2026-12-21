@@ -25,6 +25,11 @@ type Record struct {
 	AuthIndex    string
 	AuthType     string
 	Source       string
+	// ChannelID and upstream account identity are supplied by the runtime when
+	// the selected auth record carries SunAPI channel metadata.
+	ChannelID    int64
+	AccountID    string
+	AccountEmail string
 	// ReasoningEffort stores the translated upstream thinking level for request event logs.
 	ReasoningEffort string
 	// ServiceTier stores the client-requested service tier for request event logs.

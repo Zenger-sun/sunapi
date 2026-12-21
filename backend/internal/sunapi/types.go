@@ -266,6 +266,8 @@ type UsageLog struct {
 	CreatedAt        int64   `json:"created_at"`
 	ChannelID        int64   `json:"channel_id"`
 	ChannelName      string  `json:"channel_name"`
+	AccountID        string  `json:"account_id,omitempty"`
+	AccountEmail     string  `json:"account_email,omitempty"`
 	Username         string  `json:"username,omitempty"`
 	Group            string  `json:"group"`
 	Model            string  `json:"model"`
@@ -295,6 +297,7 @@ type Dashboard struct {
 	AverageTPM       float64      `json:"average_tpm"`
 	Chart            []ChartPoint `json:"chart"`
 	TopChannels      []TopChannel `json:"top_channels"`
+	TopAccounts      []TopAccount `json:"top_accounts"`
 	Settings         Settings     `json:"settings"`
 }
 
@@ -311,6 +314,16 @@ type TopChannel struct {
 	Cost     float64 `json:"cost"`
 	Tokens   int64   `json:"tokens"`
 	Requests int64   `json:"requests"`
+}
+
+type TopAccount struct {
+	ChannelID    int64   `json:"channel_id"`
+	ChannelName  string  `json:"channel_name"`
+	AccountID    string  `json:"account_id,omitempty"`
+	AccountEmail string  `json:"account_email,omitempty"`
+	Cost         float64 `json:"cost"`
+	Tokens       int64   `json:"tokens"`
+	Requests     int64   `json:"requests"`
 }
 
 type QuotaData struct {

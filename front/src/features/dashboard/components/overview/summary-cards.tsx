@@ -21,7 +21,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Activity, Clock3, Layers3, Radio, Server } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/auth-store'
-import { getCurrencyLabel, isCurrencyDisplayEnabled } from '@/lib/currency'
+import {
+  formatCurrencyFromUSD,
+  getCurrencyLabel,
+  isCurrencyDisplayEnabled,
+} from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
 import { computeTimeRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -353,6 +357,42 @@ export function SummaryCards() {
               </StaggerItem>
             ))}
           </StaggerContainer>
+          {dashboard?.top_accounts && dashboard.top_accounts.length > 0 && (
+            <div className='bg-background/70 rounded-xl border p-3'>
+              <div className='mb-2 flex items-center justify-between gap-2'>
+                <span className='text-sm font-semibold'>
+                  {t('Upstream account usage')}
+                </span>
+                <span className='text-muted-foreground text-xs'>
+                  {t('{{count}} accounts', {
+                    count: dashboard.top_accounts.length,
+                  })}
+                </span>
+              </div>
+              <div className='max-h-72 divide-y overflow-y-auto'>
+                {dashboard.top_accounts.map((account) => (
+                  <div
+                    key={`${account.channel_id}:${account.account_id || account.account_email}`}
+                    className='flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0'
+                  >
+                    <div className='min-w-0'>
+                      <div className='truncate text-xs font-medium'>
+                        {account.account_email || account.account_id}
+                      </div>
+                      <div className='text-muted-foreground truncate text-[11px]'>
+                        {account.channel_name} / {formatNumber(account.tokens)}{' '}
+                        {t('Tokens')} / {formatNumber(account.requests)}{' '}
+                        {t('Requests')}
+                      </div>
+                    </div>
+                    <span className='shrink-0 text-xs font-semibold tabular-nums'>
+                      {formatCurrencyFromUSD(account.cost)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className='bg-muted/30 flex flex-col justify-between gap-4 border-t p-4 sm:p-5 xl:border-t-0 xl:border-l'>

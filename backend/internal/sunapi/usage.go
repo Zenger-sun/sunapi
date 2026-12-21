@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,9 +66,15 @@ func (p *UsagePlugin) HandleUsage(ctx context.Context, record coreusage.Record) 
 		endpoint = "proxy"
 	}
 
-	channel, multiplier, err := p.store.ChannelForUsage(ctx, record.Source, "", record.Provider)
+	provider := record.Provider
+	if record.ChannelID > 0 {
+		provider = "sunapi-" + strconv.FormatInt(record.ChannelID, 10) + "-" + provider
+	}
+	channel, multiplier, err := p.store.ChannelForUsage(ctx, record.Source, "", provider)
 	usageLog := UsageLog{
 		CreatedAt:        createdAt.Unix(),
+		AccountID:        strings.TrimSpace(record.AccountID),
+		AccountEmail:     strings.TrimSpace(record.AccountEmail),
 		Model:            model,
 		Endpoint:         endpoint,
 		PromptTokens:     inputTokens,

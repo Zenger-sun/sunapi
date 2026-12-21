@@ -170,3 +170,105 @@ func TestBatchCodexPayloadKeepsAllCredentials(t *testing.T) {
 		t.Fatalf("batch credentials = %#v", credentials)
 	}
 }
+
+func TestSingleCodexPayloadAcceptsCPAAuthFileFormat(t *testing.T) {
+	credential := `{
+		"type": "codex",
+		"email": "seat@example.com",
+		"expired": "2026-12-21T04:00:00Z",
+		"last_refresh": "2026-12-21T03:00:00Z",
+		"account_id": "acct-cpa",
+		"access_token": "access-cpa",
+		"refresh_token": "refresh-cpa",
+		"id_token": "id-cpa",
+		"auth_index": "provider:acct-cpa",
+		"metadata": {"managed_by": "cpa"}
+	}`
+	payload, err := channelPayloadFromAddRequest(AddChannelRequest{
+		Mode: "single",
+		Channel: ChannelPayload{
+			Type: codexChannelType,
+			Key:  credential,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := parseCodexCredentialEntries(payload.APIKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(credentials) != 1 || credentials[0].AccountID != "acct-cpa" || credentials[0].Email != "seat@example.com" {
+		t.Fatalf("normalized CPA credential = %#v", credentials)
+	}
+}
+
+func TestSingleCPAAccountPersistsAsOneRuntimeCredential(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	store, err := OpenStore(filepath.Join(root, "sunapi.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	payload, err := channelPayloadFromAddRequest(AddChannelRequest{
+		Mode: "single",
+		Channel: ChannelPayload{
+			Type:    codexChannelType,
+			Name:    "Single CPA account",
+			Group:   "default",
+			Key:     `{"type":"codex","email":"seat@example.com","expired":"2026-12-21T04:00:00Z","account_id":"acct-cpa","access_token":"access-cpa","refresh_token":"refresh-cpa","id_token":"id-cpa"}`,
+			Models:  "gpt-5.5",
+			Enabled: true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := store.CreateChannel(ctx, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authDir := filepath.Join(root, "auths")
+	writer := NewConfigWriter(store, filepath.Join(root, "config.yaml"), authDir)
+	if _, err := writer.Write(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := os.ReadDir(authDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("runtime credential count = %d, want 1", len(entries))
+	}
+	data, err := os.ReadFile(filepath.Join(authDir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runtimeCredential map[string]any
+	if err := json.Unmarshal(data, &runtimeCredential); err != nil {
+		t.Fatal(err)
+	}
+	if runtimeCredential["account_id"] != "acct-cpa" || runtimeCredential["email"] != "seat@example.com" {
+		t.Fatalf("runtime credential account identity = %#v", runtimeCredential)
+	}
+	if runtimeCredential["sunapi_channel_id"] != float64(channel.ID) || runtimeCredential["sunapi_group"] != "default" {
+		t.Fatalf("runtime credential routing metadata = %#v", runtimeCredential)
+	}
+}
+
+func TestCodexChannelRejectsCredentialMissingRequiredFieldsBeforeSave(t *testing.T) {
+	_, err := channelPayloadFromAddRequest(AddChannelRequest{
+		Mode: "single",
+		Channel: ChannelPayload{
+			Type:   codexChannelType,
+			APIKey: `{"type":"codex","refresh_token":"refresh-only"}`,
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "access_token and account_id") {
+		t.Fatalf("error = %v, want missing Codex fields to be reported", err)
+	}
+}
