@@ -67,11 +67,29 @@ export type CodexOAuthCompleteResponse = {
 
 export type CodexRefreshTokenImportResponse = CodexOAuthCompleteResponse
 
+export type CodexAccountUsage = {
+  account_ref?: string
+  account_id?: string
+  account_email?: string
+  requests: number
+  tokens: number
+  cost: number
+}
+
+export type CodexMember = {
+  index: number
+  account_ref: string
+  account_id: string
+  email: string
+  status: number
+  models: string[] | null
+  active_models: string[]
+}
+
 export type CodexUsageResponse = {
   success: boolean
   message?: string
-  upstream_status?: number
-  data?: Record<string, unknown>
+  data?: CodexAccountUsage[]
 }
 
 export type CodexCredentialRefreshResponse = {
@@ -370,6 +388,37 @@ export async function getCodexUsage(
     channelActionConfig({ disableDuplicate: true })
   )
   return res.data
+}
+
+export async function getCodexPool(channelId: number) {
+  const [status, usage] = await Promise.all([
+    api.post('/api/channel/multi_key/manage', {
+      action: 'get_key_status', channel_id: channelId, page_size: 500,
+    }, channelActionConfig({ disableDuplicate: true })),
+    getCodexUsage(channelId),
+  ])
+  if (!status.data.success || !usage.success) {
+    throw new Error(status.data.message || usage.message || 'Cannot load account usage')
+  }
+  return {
+    members: status.data.data.keys as CodexMember[],
+    usage: usage.data ?? [],
+  }
+}
+
+export type CodexPoolAction =
+  | 'add_key' | 'reauthorize_key' | 'refresh_key' | 'enable_key'
+  | 'disable_key' | 'delete_key' | 'sync_models' | 'clear_models' | 'test_key'
+
+export async function updateCodexMember(
+  channelId: number, action: CodexPoolAction, member?: CodexMember,
+  options?: { key?: string; model?: string }
+) {
+  const res = await api.post('/api/channel/multi_key/manage', {
+    channel_id: channelId, action, key_index: member?.index,
+    account_ref: member?.account_ref, ...options,
+  }, channelActionConfig())
+  if (!res.data.success) throw new Error(res.data.message || 'Operation failed')
 }
 
 // ============================================================================

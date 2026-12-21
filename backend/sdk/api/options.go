@@ -17,6 +17,9 @@ import (
 // ServerOption customises HTTP server construction.
 type ServerOption = internalapi.ServerOption
 
+// WithCoreRoutesOnly registers the core API without standalone CLI integrations.
+func WithCoreRoutesOnly() ServerOption { return internalapi.WithCoreRoutesOnly() }
+
 // WithMiddleware appends additional Gin middleware during server construction.
 func WithMiddleware(mw ...gin.HandlerFunc) ServerOption { return internalapi.WithMiddleware(mw...) }
 

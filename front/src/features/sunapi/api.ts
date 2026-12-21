@@ -97,6 +97,7 @@ export type UsageLog = {
 }
 
 export type AppSettings = {
+  model_prices?: Array<{ model: string; input: number; output: number }>
   system_name: string
   listen_host: string
   listen_port: number
@@ -140,6 +141,7 @@ export type DashboardData = {
     requests: number
   }>
   top_accounts: Array<{
+    account_ref?: string
     channel_id: number
     channel_name: string
     account_id?: string

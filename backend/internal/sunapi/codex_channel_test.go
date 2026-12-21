@@ -71,7 +71,7 @@ func TestCodexChannelUsesCPARuntimeAndDefaultEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := firstCodexChannelAccount(channel.APIKey)
+	account, err := firstCodexChannelAccount(channel, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestFetchCodexAccountModels(t *testing.T) {
 	}
 	channel := Channel{ID: 8, Type: codexChannelType, Enabled: true,
 		APIKey: `{"account_id":"acct","access_token":"saved"}`, Models: "unchanged"}
-	account, err := firstCodexChannelAccount(channel.APIKey)
+	account, err := firstCodexChannelAccount(channel, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4658,7 +4658,7 @@ func (s *Store) getInternalAPIKeys(ctx context.Context, preferredGroup, model st
 		if !channel.Enabled {
 			continue
 		}
-		for _, channelModel := range modelList(channel.Models) {
+		for _, channelModel := range channel.enabledModels {
 			if strings.EqualFold(strings.TrimSpace(channelModel), model) {
 				modelGroups[normalizeGroupName(channel.Group)] = struct{}{}
 				break

@@ -2340,6 +2340,19 @@ func (m *Manager) List() []*Auth {
 	return list
 }
 
+// IDsBySunAPIGroup lets model listings avoid copying credential contents.
+func (m *Manager) IDsBySunAPIGroup(group string) []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var ids []string
+	for id, a := range m.auths {
+		if a != nil && !a.Disabled && a.Status != StatusDisabled && strings.TrimSpace(a.Attributes["sunapi_group"]) == group {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // IDsByProvider returns matching credential IDs without cloning unrelated auth state.
 func (m *Manager) IDsByProvider(provider string) []string {
 	m.mu.RLock()

@@ -451,7 +451,7 @@ function OpenFetchModelsDialog({
                           'The account catalog was empty. These built-in CPA models are unverified. Save and test a model to check access.'
                         )
                       : t(
-                          'Model discovery and testing use the first Codex account in this channel.'
+                          'Only models shared by all enabled accounts are shown. Manage Codex accounts to sync individual catalogs.'
                         )}
                   </p>
                   <Button

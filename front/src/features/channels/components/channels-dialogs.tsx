@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useChannels } from './channels-provider'
 import { ChannelTestDialog } from './dialogs/channel-test-dialog'
+import { CodexPoolDialog } from './dialogs/codex-pool-dialog'
 import { CopyChannelDialog } from './dialogs/copy-channel-dialog'
 import { EditTagDialog } from './dialogs/edit-tag-dialog'
 import { FetchModelsDialog } from './dialogs/fetch-models-dialog'
@@ -64,10 +65,16 @@ export function ChannelsDialogs() {
       />
 
       {/* Multi-Key Management Dialog */}
-      <MultiKeyManageDialog
-        open={open === 'multi-key-manage'}
-        onOpenChange={(v) => !v && setOpen(null)}
-      />
+      {currentRow?.type === 57 ? (
+        open === 'multi-key-manage' && (
+          <CodexPoolDialog key={currentRow.id} channel={currentRow} onClose={() => setOpen(null)} />
+        )
+      ) : (
+        <MultiKeyManageDialog
+          open={open === 'multi-key-manage'}
+          onOpenChange={(v) => !v && setOpen(null)}
+        />
+      )}
 
       {/* Tag Batch Edit Dialog */}
       <TagBatchEditDialog

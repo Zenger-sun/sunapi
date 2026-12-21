@@ -131,7 +131,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter, mana
 	})
 	RegisterAuthRoutes(api, store)
 	api.Use(RequireAdmin(store))
-	RegisterCodexAccountRoutes(api, store, writer)
+	RegisterCodexAccountRoutes(api, store, writer, manager)
 	api.GET("/user/self", func(c *gin.Context) {
 		usedQuota, requestCount, err := store.UserQuotaSummary(c.Request.Context())
 		if err != nil {
@@ -177,7 +177,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter, mana
 			if groupFilter != "" && normalizeGroupName(channel.Group) != groupFilter {
 				continue
 			}
-			for _, model := range modelList(channel.Models) {
+			for _, model := range channel.enabledModels {
 				if _, exists := seen[model]; exists {
 					if withDetails {
 						if index, ok := detailIndex[model]; ok {
@@ -1648,12 +1648,7 @@ func channelPayloadFromAddRequest(request AddChannelRequest) (ChannelPayload, er
 		}
 		credentials, err := parseCodexCredentialEntries(credentialInput)
 		if err != nil {
-			return payload, errors.New("Codex credentials must be valid JSON entries")
-		}
-		for index, credential := range credentials {
-			if strings.TrimSpace(credential.AccessToken) == "" || strings.TrimSpace(credential.AccountID) == "" {
-				return payload, fmt.Errorf("Codex credential %d must include access_token and account_id", index+1)
-			}
+			return payload, fmt.Errorf("invalid Codex credentials: %w", err)
 		}
 		encoded, err := json.Marshal(credentials)
 		if err != nil {
@@ -1740,21 +1735,24 @@ func failModelDiscovery(c *gin.Context, err error) {
 
 func fetchSavedChannelModels(ctx context.Context, manager *coreauth.Manager, channel Channel) ([]string, error) {
 	if channel.Type == codexChannelType {
-		auth, err := codexRuntimeAccount(manager, channel)
+		entries, err := channelCodexEntries(channel)
 		if err != nil {
 			return nil, err
 		}
-		return fetchRuntimeCodexModels(ctx, auth)
+		return commonCodexCatalog(entries, func(e *codexEntry) ([]string, error) {
+			auth, err := runtimeMember(manager, channel, e)
+			if err != nil {
+				return nil, err
+			}
+			return fetchRuntimeCodexModels(ctx, auth)
+		})
 	}
 	return fetchChannelModels(ctx, ChannelMetadataPayload{Type: channel.Type, BaseURL: channel.BaseURL, APIKey: channel.APIKey})
 }
 
 func fetchChannelModels(ctx context.Context, payload ChannelMetadataPayload) ([]string, error) {
 	payload.Type = normalizeChannelType(payload.Type)
-	baseURL := strings.TrimRight(strings.TrimSpace(payload.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = defaultBaseURLForType(payload.Type)
-	}
+	baseURL := channelBaseURL(payload.Type, payload.BaseURL)
 	if baseURL == "" {
 		return nil, errors.New("base_url is required")
 	}
@@ -1786,10 +1784,7 @@ func testLocalChannel(ctx context.Context, store *Store, manager *coreauth.Manag
 	if err != nil {
 		return nil, err
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(channel.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = defaultBaseURLForType(channel.Type)
-	}
+	baseURL := channelBaseURL(channel.Type, channel.BaseURL)
 	if baseURL == "" {
 		return nil, errors.New("base_url is required")
 	}
@@ -1824,6 +1819,9 @@ func channelTestModel(channel Channel, requested string) string {
 	}
 	if model := strings.TrimSpace(channel.TestModel); model != "" {
 		return model
+	}
+	if channel.Type == codexChannelType && len(channel.enabledModels) > 0 {
+		return channel.enabledModels[0]
 	}
 	if models := modelList(channel.Models); len(models) > 0 {
 		return models[0]

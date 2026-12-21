@@ -161,6 +161,9 @@ func ApplyOAuthFileMetadata(a *coreauth.Auth, metadata map[string]any, plugin bo
 	coreauth.ApplyAuthPriorityMetadata(a, metadata)
 	if group, _ := metadata["sunapi_group"].(string); a.Provider == "codex" && strings.TrimSpace(group) != "" {
 		a.Attributes["sunapi_group"] = strings.TrimSpace(group)
+		if base, _ := metadata["sunapi_base_url"].(string); base != "" {
+			a.Attributes["base_url"] = base
+		}
 	}
 	syncCredentialBoolAttributes(a, metadata, nil)
 	aliases := ExtractOAuthModelAliasesFromMetadata(metadata)

@@ -26,6 +26,7 @@ func BlockBundledManagementRoutes() gin.HandlerFunc {
 		"/v0/management",
 		"/v8/management",
 		"/v0/resource/plugins",
+		"/v1/tunnel", "/v1/realtime", "/v1/live", "/muse-code/",
 	}
 
 	return func(c *gin.Context) {

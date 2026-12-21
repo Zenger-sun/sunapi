@@ -278,10 +278,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             </DropdownMenuShortcut>
           </DropdownMenuItem>
 
-          {/* Manage Keys (only for multi-key channels) */}
-          {isMultiKey && (
+          {(channel.type === 57 || isMultiKey) && (
             <DropdownMenuItem onClick={handleManageKeys}>
-              {t('Manage Keys')}
+              {channel.type === 57 ? t('Manage Codex accounts') : t('Manage Keys')}
               <DropdownMenuShortcut>
                 <Key size={16} />
               </DropdownMenuShortcut>

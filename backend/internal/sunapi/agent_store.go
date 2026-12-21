@@ -419,7 +419,7 @@ func (s *Store) validateBlueprintModels(
 			models = make(map[string]struct{})
 			modelsByGroup[group] = models
 		}
-		for _, model := range modelList(channel.Models) {
+		for _, model := range channel.enabledModels {
 			models[model] = struct{}{}
 		}
 	}

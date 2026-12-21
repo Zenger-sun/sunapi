@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -14,6 +15,7 @@ import (
 )
 
 type ConfigWriter struct {
+	mu         sync.Mutex
 	store      *Store
 	configPath string
 	authDir    string
@@ -32,6 +34,10 @@ func (w *ConfigWriter) Build(ctx context.Context) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return w.build(settings, channels), nil
+}
+
+func (w *ConfigWriter) build(settings Settings, channels []Channel) *config.Config {
 	cfg := &config.Config{
 		Host:                            settings.ListenHost,
 		Port:                            settings.ListenPort,
@@ -40,9 +46,9 @@ func (w *ConfigWriter) Build(ctx context.Context) (*config.Config, error) {
 		CommercialMode:                  true,
 		UsageStatisticsEnabled:          true,
 		RedisUsageQueueRetentionSeconds: 3600,
-		DisableCooling:                  true,
+		DisableCooling:                  false,
 		RequestRetry:                    0,
-		MaxRetryCredentials:             1,
+		MaxRetryCredentials:             3,
 		MaxRetryInterval:                1,
 		SDKConfig: config.SDKConfig{
 			RequestLog:         false,
@@ -62,7 +68,8 @@ func (w *ConfigWriter) Build(ctx context.Context) (*config.Config, error) {
 		if channel.Type == codexChannelType {
 			continue
 		}
-		if strings.TrimSpace(channel.APIKey) == "" || strings.TrimSpace(channel.BaseURL) == "" {
+		baseURL := channelBaseURL(channel.Type, channel.BaseURL)
+		if strings.TrimSpace(channel.APIKey) == "" || baseURL == "" {
 			continue
 		}
 		models := buildCompatModels(channel)
@@ -78,7 +85,7 @@ func (w *ConfigWriter) Build(ctx context.Context) (*config.Config, error) {
 			Group:    normalizeGroupName(channel.Group),
 			Priority: channel.Priority,
 			Weight:   weight,
-			BaseURL:  strings.TrimRight(channel.BaseURL, "/"),
+			BaseURL:  baseURL,
 			Disabled: !channel.Enabled,
 			APIKeyEntries: []config.OpenAICompatibilityAPIKey{
 				{APIKey: channel.APIKey},
@@ -86,11 +93,20 @@ func (w *ConfigWriter) Build(ctx context.Context) (*config.Config, error) {
 			Models: models,
 		})
 	}
-	return cfg, nil
+	return cfg
+}
+
+func channelBaseURL(t int, raw string) string {
+	if url := strings.TrimRight(strings.TrimSpace(raw), "/"); url != "" {
+		return url
+	}
+	return defaultBaseURLForType(normalizeChannelType(t))
 }
 
 func (w *ConfigWriter) Write(ctx context.Context) (*config.Config, error) {
-	cfg, err := w.Build(ctx)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	settings, err := w.store.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +114,7 @@ func (w *ConfigWriter) Write(ctx context.Context) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg := w.build(settings, channels)
 	if err := w.syncCodexCredentials(channels); err != nil {
 		return nil, err
 	}

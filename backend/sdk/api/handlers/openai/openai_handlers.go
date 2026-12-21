@@ -63,9 +63,10 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 // It returns a list of available AI models with their capabilities
 // and specifications in OpenAI-compatible format.
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
+	allModels := h.ModelsForGroup(c, h.Models())
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		clientVersion := c.Query("client_version")
-		catalog := h.codexClientModelsResponse(clientVersion)
+		catalog := h.codexCatalogForModels(allModels, clientVersion)
 		h.ApplyDecisionsModelCapabilities(c, catalog, nil)
 		body, errMarshal := codexmodels.MarshalCompact(catalog)
 		if errMarshal != nil {
@@ -80,9 +81,6 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 		h.WriteModelListResponse(c, h.HandlerType(), body)
 		return
 	}
-
-	// Get all available models
-	allModels := h.Models()
 
 	// Filter to only include the 4 required fields: id, object, created, owned_by
 	filteredModels := make([]map[string]any, len(allModels))

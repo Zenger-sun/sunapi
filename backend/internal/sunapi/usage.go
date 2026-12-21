@@ -107,7 +107,17 @@ func (p *UsagePlugin) HandleUsage(ctx context.Context, record coreusage.Record) 
 		usageLog.Group = "unknown"
 	}
 
-	if err := p.store.InsertUsageLog(ctx, usageLog); err != nil {
+	if record.ChannelID > 0 {
+		prefix := "sunapi-channel-" + strconv.FormatInt(record.ChannelID, 10) + "-"
+		if strings.HasPrefix(record.AuthID, prefix) && strings.HasSuffix(record.AuthID, ".json") {
+			usageLog.AccountRef = strings.TrimSuffix(strings.TrimPrefix(record.AuthID, prefix), ".json")
+		}
+	}
+	var keyID int64
+	if record.AccessProvider == sqliteAPIKeyAccessProviderType && strings.HasPrefix(record.APIKey, "api-key:") {
+		keyID, _ = strconv.ParseInt(strings.TrimPrefix(record.APIKey, "api-key:"), 10, 64)
+	}
+	if err := p.store.recordUsage(ctx, usageLog, keyID); err != nil {
 		log.Warnf("sunapi usage: failed to store usage record: %v", err)
 	}
 }

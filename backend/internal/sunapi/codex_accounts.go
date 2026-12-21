@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 const codexChannelType = 57
@@ -43,7 +44,7 @@ type codexCredentialResponse struct {
 	LastRefresh string `json:"last_refresh"`
 }
 
-func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *ConfigWriter) {
+func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *ConfigWriter, manager *coreauth.Manager) {
 	api.POST("/channel/codex/oauth/start", func(c *gin.Context) {
 		var payload codexOAuthStartPayload
 		if !bindJSONLimit(c, &payload, 32<<10) {
@@ -137,86 +138,7 @@ func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *Conf
 		ok(c, credentialResponseFromBundle(bundle))
 	})
 
-	api.POST("/channel/:id/codex/refresh", func(c *gin.Context) {
-		id, parsed := routeID(c)
-		if !parsed {
-			return
-		}
-		channel, err := store.GetChannel(c.Request.Context(), id, true)
-		if err != nil {
-			failCRUD(c, err)
-			return
-		}
-		if channel.Type != codexChannelType {
-			fail(c, http.StatusBadRequest, errors.New("channel is not a Codex OAuth account"))
-			return
-		}
-		credentials, err := parseCodexCredentialEntries(channel.APIKey)
-		if err != nil {
-			fail(c, http.StatusBadRequest, errors.New("Codex channel credential is invalid"))
-			return
-		}
-		var firstToken *codexauth.CodexTokenData
-		refreshedCount := 0
-		persistCredentials := func() error {
-			var key []byte
-			var marshalErr error
-			if len(credentials) == 1 {
-				key, marshalErr = json.Marshal(credentials[0])
-			} else {
-				key, marshalErr = json.Marshal(credentials)
-			}
-			if marshalErr != nil {
-				return marshalErr
-			}
-			payload := channelPayloadFromChannel(channel)
-			payload.APIKey = string(key)
-			payload.Key = string(key)
-			if _, updateErr := store.UpdateChannel(c.Request.Context(), id, payload); updateErr != nil {
-				return updateErr
-			}
-			return refreshConfig(c.Request.Context(), writer)
-		}
-		for _, credential := range credentials {
-			if strings.TrimSpace(credential.RefreshToken) == "" {
-				fail(c, http.StatusBadRequest, errors.New("a Codex account is missing its refresh token"))
-				return
-			}
-			tokenData, refreshErr := codexauth.NewCodexAuthWithProxyURL(nil, "").RefreshTokens(c.Request.Context(), credential.RefreshToken)
-			if refreshErr != nil || tokenData == nil || strings.TrimSpace(tokenData.AccessToken) == "" || strings.TrimSpace(tokenData.AccountID) == "" {
-				if refreshedCount > 0 {
-					if persistErr := persistCredentials(); persistErr != nil {
-						fail(c, http.StatusInternalServerError, errors.New("could not save partially refreshed Codex credentials"))
-						return
-					}
-				}
-				fail(c, http.StatusBadGateway, errors.New("Codex account refresh failed"))
-				return
-			}
-			credential.IDToken = tokenData.IDToken
-			credential.PlanType = tokenData.PlanType
-			credential.AccessToken = tokenData.AccessToken
-			credential.RefreshToken = tokenData.RefreshToken
-			credential.AccountID = tokenData.AccountID
-			credential.LastRefresh = time.Now().Format(time.RFC3339)
-			credential.Email = tokenData.Email
-			credential.Expire = tokenData.Expire
-			credential.Type = "codex"
-			refreshedCount++
-			if firstToken == nil {
-				firstToken = tokenData
-			}
-		}
-		if err := persistCredentials(); err != nil {
-			fail(c, http.StatusInternalServerError, errors.New("could not save refreshed Codex credential"))
-			return
-		}
-		ok(c, gin.H{
-			"expires_at": firstToken.Expire, "last_refresh": time.Now().Format(time.RFC3339),
-			"account_id": firstToken.AccountID, "email": firstToken.Email,
-			"channel_id": channel.ID, "channel_type": channel.Type, "channel_name": channel.Name,
-		})
-	})
+	registerCodexPoolRoutes(api, store, writer, manager)
 }
 
 func codexProxyURL(raw string) (string, error) {
@@ -277,18 +199,5 @@ func credentialResponseFromBundle(bundle *codexauth.CodexAuthBundle) codexCreden
 	return codexCredentialResponse{
 		Key: string(data), AccountID: bundle.TokenData.AccountID, Email: bundle.TokenData.Email,
 		ExpiresAt: bundle.TokenData.Expire, LastRefresh: bundle.LastRefresh,
-	}
-}
-
-func channelPayloadFromChannel(channel Channel) ChannelPayload {
-	return ChannelPayload{
-		Type: channel.Type, Name: channel.Name, Group: channel.Group, BaseURL: channel.BaseURL,
-		APIKey: channel.APIKey, Key: channel.APIKey, Models: channel.Models, Enabled: channel.Enabled,
-		InputPricePer1K: channel.InputPricePer1K, OutputPricePer1K: channel.OutputPricePer1K,
-		Priority: channel.Priority, Weight: channel.Weight, TestModel: channel.TestModel,
-		OpenAIOrganization: channel.OpenAIOrganization, ModelMapping: channel.ModelMapping,
-		StatusCodeMapping: channel.StatusCodeMapping, AutoBan: channel.AutoBan, Tag: channel.Tag,
-		Setting: channel.Setting, ParamOverride: channel.ParamOverride, HeaderOverride: channel.HeaderOverride,
-		Other: channel.Other, OtherInfo: channel.OtherInfo, Settings: channel.Settings, Remark: channel.Remark,
 	}
 }

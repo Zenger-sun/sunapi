@@ -97,6 +97,7 @@ func main() {
 		WithConfigPath(configPath).
 		WithoutPlugins().
 		WithServerOptions(
+			sdkapi.WithCoreRoutesOnly(),
 			sdkapi.WithMiddleware(sunapi.BlockBundledManagementRoutes()),
 			sdkapi.WithRouterConfigurator(func(engine *gin.Engine, base *handlers.BaseAPIHandler, _ *config.Config) {
 				sunapi.RegisterRoutes(engine, store, writer, base.AuthManager)

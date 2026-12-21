@@ -24,7 +24,11 @@ SunAPI embeds [CLIProxyAPI v8.1.33](https://github.com/router-for-me/CLIProxyAPI
 
 Back up the existing data volume and keep the existing `.env`. Run `docker compose -f docker-compose.sunapi.yml up -d --build` from the same directory to reuse the volume. Avoid `down -v` because it removes the database and credentials.
 
-After upgrading, fetch models again in the Codex channel editor. Review the returned IDs before saving. The upgrade preserves the existing model selection. Availability depends on the Codex catalog for the authorized account and workspace.
+For this upgrade, keep both SQLite and the managed auth files in the volume. CPA writes refreshed credentials to those files. The first start adds columns for model prices, member references and API key IDs. Existing usage is retained without charging keys again. Recreate the proxy with `docker compose -f docker-compose.sunapi.yml up -d --force-recreate nginx` to pick up the WebSocket headers in the mounted Nginx configuration.
+
+Review the base URL on existing Codex channels. Leave it blank for CPA's default Codex endpoint. Only set a custom URL for a trusted server that should receive these credentials. SunAPI accepts HTTPS and loopback HTTP. A legacy channel with an invalid URL stays out of rotation until you correct it.
+
+SunAPI runs CPA with the standalone management console, plugins, tunnel, Live, Realtime and Muse Code endpoints disabled. The Responses API still supports WebSocket connections.
 
 ## Build a Linux binary
 
@@ -45,6 +49,12 @@ Expose the service through a TLS reverse proxy. Restrict access to the admin con
 ## Codex account pools and Team seats
 
 SunAPI's channel groups route eligible requests to accounts in that group. A Codex channel can contain one or several credentials, including credentials imported in batch mode. The server stores managed OAuth files in its auth directory with owner-only permissions and leaves externally managed credential files untouched.
+
+Open **Channels → Manage Codex accounts** to add, disable, reauthorize or remove a member. Removing a member keeps its usage history. Reauthorization requires the same account and workspace. Add a replacement before removing the last member.
+
+**Fetch models** in the channel editor returns the intersection of enabled members' catalogs. Review and save the selection. **Sync account models** limits one member to the models in both its catalog and the saved channel list. Unsynced members use the channel list. The playground shows a model when any enabled member is configured for it. Channel tests use the first matching member. Use the individual test button to verify each account. Tests send a small upstream request and can consume quota.
+
+CPA may try up to three eligible credentials for a retryable request. Per-member tests stay pinned. The dashboard and member dialog show locally recorded usage. In **Settings → Model price overrides**, enter input and output prices in USD per 1,000 tokens. Overrides take precedence over channel prices and the group multiplier still applies. A successful key request debits quota when its usage is recorded. Concurrent in-flight requests can exceed a remaining balance.
 
 For ChatGPT Team seats, add or invite members in the official ChatGPT Team controls. Each member then authorizes their own account in the SunAPI console. Assign those channels to the same group to create the pool. SunAPI does not automate invitations or use undocumented Team administration endpoints. Account availability and usage remain subject to the account's plan and OpenAI service rules.
 

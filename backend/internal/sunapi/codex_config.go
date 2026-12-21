@@ -14,10 +14,42 @@ import (
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 )
 
-func codexChannelAuthID(channelID int64, credential *codexauth.CodexTokenStorage, index int) string {
+// The local reference preserves CPA filenames when a preceding member is removed.
+// It is deliberately excluded from the credential source digest.
+type codexEntry struct {
+	codexauth.CodexTokenStorage
+	Ref      string   `json:"sunapi_ref,omitempty"`
+	Disabled bool     `json:"sunapi_disabled,omitempty"`
+	Models   []string `json:"sunapi_catalog,omitempty"`
+}
+
+func codexRef(channelID int64, credential *codexEntry, index int) string {
+	if credential.Ref != "" {
+		return credential.Ref
+	}
 	seed := strings.Join([]string{fmt.Sprint(channelID), credential.AccountID, credential.Email, fmt.Sprint(index)}, "\x00")
 	digest := sha256.Sum256([]byte(seed))
-	return "sunapi-channel-" + fmt.Sprint(channelID) + "-" + hex.EncodeToString(digest[:8]) + ".json"
+	return hex.EncodeToString(digest[:8])
+}
+
+func codexChannelAuthID(channelID int64, credential *codexEntry, index int) string {
+	return fmt.Sprintf("sunapi-channel-%d-%s.json", channelID, codexRef(channelID, credential, index))
+}
+
+func channelCodexEntries(channel Channel) ([]*codexEntry, error) {
+	entries, err := parseCodexCredentialEntries(channel.APIKey)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(entries))
+	for i, e := range entries {
+		e.Ref = codexRef(channel.ID, e, i)
+		if seen[e.Ref] {
+			return nil, fmt.Errorf("duplicate Codex account reference")
+		}
+		seen[e.Ref] = true
+	}
+	return entries, nil
 }
 
 // CPA refreshes the runtime file independently of SQLite. Keep that refresh
@@ -53,6 +85,50 @@ func codexCredentialForSync(path string, channelID int64, saved *codexauth.Codex
 	return saved, nil
 }
 
+// The playground lists a model when at least one enabled member can serve
+// it. Channel discovery is more conservative and returns the common catalog.
+func enabledCodexModels(channel Channel, entries []*codexEntry) []string {
+	if validateCodexURL(channelBaseURL(channel.Type, channel.BaseURL)) != nil {
+		return nil
+	}
+	allowed := make(map[string]bool)
+	for _, e := range entries {
+		if e.Disabled {
+			continue
+		}
+		if e.Models == nil {
+			return channel.enabledModels
+		}
+		for _, id := range e.Models {
+			allowed[id] = true
+		}
+	}
+	return filterModelIDs(channel.enabledModels, allowed)
+}
+
+func memberModels(channel Channel, entry *codexEntry) []string {
+	models := modelList(channel.Models)
+	if entry.Models == nil {
+		return models
+	}
+	allowed := make(map[string]bool, len(entry.Models))
+	for _, id := range entry.Models {
+		allowed[id] = true
+	}
+	return filterModelIDs(models, allowed)
+}
+
+// Retain the channel's configured order.
+func filterModelIDs(models []string, allowed map[string]bool) []string {
+	selected := make([]string, 0, len(models))
+	for _, id := range models {
+		if allowed[id] {
+			selected = append(selected, id)
+		}
+	}
+	return selected
+}
+
 func (w *ConfigWriter) syncCodexCredentials(channels []Channel) error {
 	if strings.TrimSpace(w.authDir) == "" {
 		return nil
@@ -68,34 +144,40 @@ func (w *ConfigWriter) syncCodexCredentials(channels []Channel) error {
 		if channel.Type != codexChannelType {
 			continue
 		}
-		credentials, err := parseCodexCredentialEntries(channel.APIKey)
+		credentials, err := channelCodexEntries(channel)
 		if err != nil {
 			return fmt.Errorf("channel %d has invalid Codex credentials: %w", channel.ID, err)
 		}
+		// Never send credentials to a legacy plaintext endpoint. Leave the
+		// channel editable so an administrator can correct its URL.
+		base := strings.TrimRight(strings.TrimSpace(channel.BaseURL), "/")
+		invalidURL := base != "" && validateCodexURL(base) != nil
 		for index, credential := range credentials {
-			if strings.TrimSpace(credential.AccessToken) == "" || strings.TrimSpace(credential.AccountID) == "" {
-				return fmt.Errorf("channel %d credential %d must include an access token and account ID", channel.ID, index+1)
-			}
 			name := codexChannelAuthID(channel.ID, credential, index)
 			wanted[name] = struct{}{}
 			path := filepath.Join(w.authDir, name)
-			original, err := json.Marshal(credential)
+			original, err := json.Marshal(credential.CodexTokenStorage)
 			if err != nil {
 				return err
 			}
 			source := fmt.Sprintf("%x", sha256.Sum256(original))
-			current, err := codexCredentialForSync(path, channel.ID, credential, source)
+			current, err := codexCredentialForSync(path, channel.ID, &credential.CodexTokenStorage, source)
 			if err != nil {
 				return err
 			}
+			models := memberModels(channel, credential)
 			metadata := map[string]any{
+				"sunapi_ref":               credential.Ref,
 				"sunapi_channel_id":        channel.ID,
 				"sunapi_credential_source": source,
 				"sunapi_group":             normalizeGroupName(channel.Group),
-				"sunapi_models":            strings.Join(modelList(channel.Models), ","),
+				"sunapi_models":            strings.Join(models, ","),
 				"priority":                 channel.Priority,
 				"weight":                   max(1, channel.Weight),
-				"disabled":                 !channel.Enabled,
+				"disabled":                 !channel.Enabled || credential.Disabled || invalidURL,
+			}
+			if base != "" && !invalidURL {
+				metadata["sunapi_base_url"] = base
 			}
 			if strings.TrimSpace(channel.Name) != "" {
 				metadata["label"] = strings.TrimSpace(channel.Name)
@@ -153,7 +235,7 @@ func marshalCodexCredential(credential *codexauth.CodexTokenStorage, metadata ma
 	return json.Marshal(fields)
 }
 
-func parseCodexCredentialEntries(raw string) ([]*codexauth.CodexTokenStorage, error) {
+func parseCodexCredentialEntries(raw string) ([]*codexEntry, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, fmt.Errorf("credential is empty")
@@ -180,14 +262,22 @@ func parseCodexCredentialEntries(raw string) ([]*codexauth.CodexTokenStorage, er
 	if len(list) == 0 || len(list) > 500 {
 		return nil, fmt.Errorf("credential list size is invalid")
 	}
-	credentials := make([]*codexauth.CodexTokenStorage, 0, len(list))
+	credentials := make([]*codexEntry, 0, len(list))
 	for _, item := range list {
-		var credential codexauth.CodexTokenStorage
+		var credential codexEntry
 		if err := json.Unmarshal(item, &credential); err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(credential.Type) != "" && !strings.EqualFold(strings.TrimSpace(credential.Type), "codex") {
 			return nil, fmt.Errorf("credential type must be codex")
+		}
+		if credential.Ref != "" {
+			if raw, err := hex.DecodeString(credential.Ref); err != nil || len(raw) != 8 || credential.Ref != strings.ToLower(credential.Ref) {
+				return nil, fmt.Errorf("invalid Codex account reference")
+			}
+		}
+		if strings.TrimSpace(credential.AccessToken) == "" || strings.TrimSpace(credential.AccountID) == "" {
+			return nil, fmt.Errorf("Codex credential %d must include access_token and account_id", len(credentials)+1)
 		}
 		credential.Type = "codex"
 		credentials = append(credentials, &credential)

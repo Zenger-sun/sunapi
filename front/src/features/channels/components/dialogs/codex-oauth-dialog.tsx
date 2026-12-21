@@ -55,6 +55,7 @@ type CodexOAuthDialogProps = {
   onKeyGenerated: (key: string, count: number) => void
   proxy?: string
   batchMode?: boolean
+  singleAccountOnly?: boolean
 }
 
 type AuthorizationMethod =
@@ -280,6 +281,7 @@ export function CodexOAuthDialog({
   onKeyGenerated,
   proxy = '',
   batchMode = false,
+  singleAccountOnly = false,
 }: CodexOAuthDialogProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
@@ -372,6 +374,10 @@ export function CodexOAuthDialog({
   const handleImportCredentials = async () => {
     const entries = splitCredentialInputs(credentialInput, method)
     if (!entries.length) return
+    if (singleAccountOnly && entries.length !== 1) {
+      toast.error(t('Authorize one account at a time'))
+      return
+    }
 
     setState((prev) => ({ ...prev, isImporting: true }))
     try {

@@ -543,7 +543,7 @@ export function ChannelTestDialog({
               <div className='flex flex-wrap items-center justify-between gap-3'>
                 <p className='text-muted-foreground max-w-sm text-xs'>
                   {t(
-                    'CPA tests the first Codex account with a short chat request. Testing consumes quota.'
+                    'This test uses the first enabled account configured for this model and consumes quota. Use Manage Codex accounts to test individual members.'
                   )}
                 </p>
                 <Button

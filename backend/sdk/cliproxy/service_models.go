@@ -169,7 +169,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			break
 		}
 
-		if raw, _ := a.Metadata["sunapi_models"].(string); strings.TrimSpace(raw) != "" {
+		if raw, managed := a.Metadata["sunapi_models"].(string); managed {
 			var selected []config.CodexModel
 			for _, id := range strings.FieldsFunc(raw, func(r rune) bool {
 				return r == ',' || r == '\n' || r == '\r' || r == '\t'
@@ -179,9 +179,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				}
 			}
 			if len(selected) > 0 {
-				models = registry.WithCodexBuiltins(buildCodexConfigModels(&config.CodexKey{Models: selected}))
-				break
+				models = buildCodexConfigModels(&config.CodexKey{Models: selected})
 			}
+			break
 		}
 		models = coreauth.CodexModelsForPlan(a.Attributes["plan_type"],
 			registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)

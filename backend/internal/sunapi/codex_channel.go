@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -22,25 +24,29 @@ const codexChannelUserAgent = "SunAPI (Codex/" + codexChannelClientVersion + ")"
 
 var errCodexModelUnavailable = errors.New("This model is unavailable for the current ChatGPT account. Fetch models for this channel and select a listed model.")
 
-// Keep discovery and the channel probe on the same account. Neither operation
-// makes a claim about other members of a multi-account channel.
-func firstCodexChannelAccount(raw string) (*codexauth.CodexTokenStorage, error) {
-	entries, err := parseCodexCredentialEntries(raw)
-	if err != nil || len(entries) == 0 {
-		return nil, errors.New("invalid Codex account JSON")
-	}
-	account := entries[0]
-	if strings.TrimSpace(account.AccessToken) == "" || strings.TrimSpace(account.AccountID) == "" {
-		return nil, errors.New("Codex credential must include an access token and account ID")
-	}
-	return account, nil
-}
-
-func codexRuntimeAccount(manager *coreauth.Manager, channel Channel) (*coreauth.Auth, error) {
-	account, err := firstCodexChannelAccount(channel.APIKey)
+// Channel tests pin the first enabled member configured for the chosen model.
+func firstCodexChannelAccount(channel Channel, model string) (*codexEntry, error) {
+	entries, err := channelCodexEntries(channel)
 	if err != nil {
 		return nil, err
 	}
+	enabled := false
+	for _, entry := range entries {
+		if entry.Disabled {
+			continue
+		}
+		enabled = true
+		if model == "" || slices.Contains(memberModels(channel, entry), model) {
+			return entry, nil
+		}
+	}
+	if enabled {
+		return nil, errCodexModelUnavailable
+	}
+	return nil, errors.New("no enabled Codex accounts")
+}
+
+func runtimeMember(manager *coreauth.Manager, channel Channel, account *codexEntry) (*coreauth.Auth, error) {
 	if manager == nil {
 		return nil, errors.New("Codex runtime is not initialized")
 	}
@@ -48,8 +54,8 @@ func codexRuntimeAccount(manager *coreauth.Manager, channel Channel) (*coreauth.
 	if !found || auth.Provider != "codex" || auth.Metadata["account_id"] != account.AccountID {
 		return nil, errors.New("this channel's Codex account has not been loaded by CPA")
 	}
-	if !channel.Enabled || auth.Disabled || auth.Status == coreauth.StatusDisabled {
-		return nil, errors.New("this Codex channel is disabled")
+	if !channel.Enabled || account.Disabled || auth.Disabled || auth.Status == coreauth.StatusDisabled {
+		return nil, errors.New("this Codex channel or account is disabled")
 	}
 	return auth, nil
 }
@@ -57,10 +63,18 @@ func codexRuntimeAccount(manager *coreauth.Manager, channel Channel) (*coreauth.
 // Run a small chat request through the same scheduler, translator and executor
 // as the playground. Pin the account so another channel cannot mask a failure.
 func testCodexChannel(ctx context.Context, manager *coreauth.Manager, channel Channel, model string) error {
-	auth, err := codexRuntimeAccount(manager, channel)
+	entry, err := firstCodexChannelAccount(channel, model)
 	if err != nil {
 		return err
 	}
+	auth, err := runtimeMember(manager, channel, entry)
+	if err != nil {
+		return err
+	}
+	return testCodexMember(ctx, manager, auth, model)
+}
+
+func testCodexMember(ctx context.Context, manager *coreauth.Manager, auth *coreauth.Auth, model string) error {
 	payload, err := json.Marshal(map[string]any{
 		"model":    model,
 		"messages": []map[string]string{{"role": "user", "content": "Reply with OK."}},
@@ -105,11 +119,13 @@ func fetchRuntimeCodexModels(ctx context.Context, auth *coreauth.Auth) ([]string
 }
 
 func fetchCodexChannelModels(ctx context.Context, baseURL, raw string) ([]string, error) {
-	account, err := firstCodexChannelAccount(raw)
+	entries, err := parseCodexCredentialEntries(raw)
 	if err != nil {
 		return nil, err
 	}
-	return fetchCodexCatalog(ctx, baseURL, account)
+	return commonCodexCatalog(entries, func(e *codexEntry) ([]string, error) {
+		return fetchCodexCatalog(ctx, baseURL, &e.CodexTokenStorage)
+	})
 }
 
 // Follow CPA's cmd/fetch_codex_models utility. The management registry alone
@@ -117,6 +133,9 @@ func fetchCodexChannelModels(ctx context.Context, baseURL, raw string) ([]string
 func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.CodexTokenStorage) ([]string, error) {
 	if strings.TrimSpace(account.AccessToken) == "" || strings.TrimSpace(account.AccountID) == "" {
 		return nil, errors.New("Codex account is missing access credentials")
+	}
+	if err := validateCodexURL(baseURL); err != nil {
+		return nil, err
 	}
 	endpoint, err := url.JoinPath(baseURL, "models")
 	if err != nil {
@@ -134,7 +153,7 @@ func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.C
 	req.Header.Set("Chatgpt-Account-Id", strings.TrimSpace(account.AccountID))
 	req.Header.Set("Originator", "codex-tui")
 	req.Header.Set("User-Agent", codexChannelUserAgent)
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	resp, err := client.Do(req)
@@ -198,4 +217,38 @@ func decodeCodexCatalog(body io.Reader) ([]string, error) {
 		return nil, stats
 	}
 	return models, nil
+}
+
+// The channel picker offers only shared models. A partial failure must not
+// silently publish a model that the missing member cannot serve.
+func commonCodexCatalog(entries []*codexEntry, fetch func(*codexEntry) ([]string, error)) ([]string, error) {
+	var common []string
+	for i, e := range entries {
+		if e.Disabled {
+			continue
+		}
+		models, err := fetch(e)
+		if err != nil {
+			if len(entries) == 1 {
+				return nil, err
+			}
+			return nil, fmt.Errorf("Codex account %d: %s", i+1, err)
+		}
+		if common == nil {
+			common = models
+			continue
+		}
+		ids := make(map[string]bool, len(models))
+		for _, id := range models {
+			ids[id] = true
+		}
+		common = filterModelIDs(common, ids)
+		if len(common) == 0 {
+			return nil, errors.New("no common models across enabled accounts, inspect each account in account management")
+		}
+	}
+	if common == nil {
+		return nil, errors.New("no enabled Codex accounts")
+	}
+	return common, nil
 }

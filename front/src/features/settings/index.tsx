@@ -230,6 +230,10 @@ export function Settings() {
     setForm((prev) => (prev ? { ...prev, ...patch } : prev))
   }
 
+  const prices = form?.model_prices ?? []
+  const editPrice = (index: number, patch: Partial<(typeof prices)[number]>) =>
+    updateForm({ model_prices: prices.map((price, i) => i === index ? { ...price, ...patch } : price) })
+
   const handlePasswordSubmit = () => {
     if (!passwordForm.current.trim()) {
       toast.error(t('Please enter the current password'))
@@ -267,6 +271,32 @@ export function Settings() {
       <SectionPageLayout.Content>
         {form && (
           <div className='grid gap-4 xl:grid-cols-2'>
+            <Card className='rounded-lg xl:col-span-2'>
+              <CardHeader>
+                <CardTitle>{t('Model price overrides')}</CardTitle>
+                <CardDescription>{t('Set local USD rates per 1,000 tokens. Exact model IDs override channel prices. Changes apply to new requests.')}</CardDescription>
+              </CardHeader>
+              <CardContent className='space-y-3'>
+                {prices.map((price, index) => (
+                  <div className='grid grid-cols-2 items-end gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]' key={index}>
+                    <label className='col-span-2 grid gap-1 text-sm sm:col-span-1'>
+                      {t('Model ID')}
+                      <Input value={price.model} onChange={(e) => editPrice(index, { model: e.target.value })} />
+                    </label>
+                    {(['input', 'output'] as const).map((field) => (
+                      <label key={field} className='grid gap-1 text-sm'>
+                        {field === 'input' ? t('Input price') : t('Output price')}
+                        <Input type='number' min='0' step='any' value={price[field]} onChange={(e) => editPrice(index, { [field]: Number(e.target.value) })} />
+                      </label>
+                    ))}
+                    <Button variant='outline' onClick={() => updateForm({ model_prices: prices.filter((_, i) => i !== index) })}>{t('Remove')}</Button>
+                  </div>
+                ))}
+                <Button variant='outline' onClick={() => updateForm({ model_prices: [...prices, { model: '', input: 0, output: 0 }] })}>
+                  {t('Add model price')}
+                </Button>
+              </CardContent>
+            </Card>
             <Card className='rounded-lg'>
               <CardHeader>
                 <CardTitle>{t('Service')}</CardTitle>

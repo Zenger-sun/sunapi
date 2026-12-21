@@ -485,6 +485,9 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.ensureColumn(ctx, "settings", "model_prices", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
+	}
 	if err := s.ensureColumn(ctx, "settings", "default_start_page", "TEXT NOT NULL DEFAULT '/home'"); err != nil {
 		return err
 	}
@@ -507,6 +510,12 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if err := s.ensureColumn(ctx, "usage_logs", "account_email", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "usage_logs", "account_ref", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "usage_logs", "api_key_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_usage_logs_channel_account ON usage_logs(channel_id, account_id, account_email)`); err != nil {
@@ -685,10 +694,11 @@ func (s *Store) tableHasColumn(ctx context.Context, table, column string) (bool,
 
 func (s *Store) Settings(ctx context.Context) (Settings, error) {
 	var settings Settings
+	var prices string
 	var autoOpen, showDashboard, showAPIKeys, showUsageLogs, showPlayground int
 	err := s.db.QueryRowContext(ctx, `SELECT system_name, listen_host, listen_port, default_group,
 		default_input_price_per_1k, default_output_price_per_1k, currency_symbol, auto_open_browser,
-		default_start_page, show_dashboard, show_api_keys, show_usage_logs, show_playground
+		default_start_page, show_dashboard, show_api_keys, show_usage_logs, show_playground, model_prices
 		FROM settings WHERE id = 1`).Scan(
 		&settings.SystemName,
 		&settings.ListenHost,
@@ -703,8 +713,12 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 		&showAPIKeys,
 		&showUsageLogs,
 		&showPlayground,
+		&prices,
 	)
 	if err != nil {
+		return settings, err
+	}
+	if err := json.Unmarshal([]byte(prices), &settings.ModelPrices); err != nil {
 		return settings, err
 	}
 	settings.AutoOpenBrowser = autoOpen != 0
@@ -717,6 +731,23 @@ func (s *Store) Settings(ctx context.Context) (Settings, error) {
 
 func (s *Store) UpdateSettings(ctx context.Context, settings Settings) (Settings, error) {
 	settings = normalizeSettings(settings)
+	var priceJSON any
+	if settings.ModelPrices != nil {
+		seen := map[string]bool{}
+		for i := range settings.ModelPrices {
+			price := &settings.ModelPrices[i]
+			price.Model = strings.ToLower(normalizePricingModelName(price.Model))
+			if price.Model == "" || seen[price.Model] || price.Input < 0 || price.Output < 0 {
+				return Settings{}, errors.New("model prices require unique model IDs and non-negative prices")
+			}
+			seen[price.Model] = true
+		}
+		data, err := json.Marshal(settings.ModelPrices)
+		if err != nil {
+			return Settings{}, err
+		}
+		priceJSON = string(data)
+	}
 	if err := s.EnsureGroup(ctx, settings.DefaultGroup); err != nil {
 		return Settings{}, err
 	}
@@ -732,7 +763,7 @@ func (s *Store) UpdateSettings(ctx context.Context, settings Settings) (Settings
 		system_name = ?, listen_host = ?, listen_port = ?, default_group = ?,
 		default_input_price_per_1k = ?, default_output_price_per_1k = ?,
 		currency_symbol = ?, auto_open_browser = ?, default_start_page = ?,
-		show_dashboard = ?, show_api_keys = ?, show_usage_logs = ?, show_playground = ?
+		show_dashboard = ?, show_api_keys = ?, show_usage_logs = ?, show_playground = ?, model_prices = COALESCE(?, model_prices)
 		WHERE id = 1`,
 		settings.SystemName,
 		settings.ListenHost,
@@ -747,8 +778,12 @@ func (s *Store) UpdateSettings(ctx context.Context, settings Settings) (Settings
 		showAPIKeys,
 		showUsageLogs,
 		showPlayground,
+		priceJSON,
 	)
-	return settings, err
+	if err != nil {
+		return settings, err
+	}
+	return s.Settings(ctx)
 }
 
 func boolToInt(value bool) int {
@@ -932,13 +967,28 @@ func finalizeChannel(channel Channel, enabled int, usedCost float64, includeKey 
 		channel.Status = 2
 	}
 	channel.CreatedTime = channel.CreatedAt
-	channel.Models = normalizeModels(channel.Models)
+	channel.enabledModels = modelList(channel.Models)
+	channel.Models = strings.Join(channel.enabledModels, ",")
 	channel.UsedQuota = quotaFromCost(usedCost)
 	if strings.TrimSpace(channel.Settings) == "" {
 		channel.Settings = "{}"
 	}
 	if channel.AutoBan == 0 {
 		channel.AutoBan = 1
+	}
+	if channel.Type == codexChannelType {
+		entries, err := parseCodexCredentialEntries(channel.APIKey)
+		if err != nil {
+			channel.enabledModels = nil
+		} else {
+			channel.enabledModels = enabledCodexModels(channel, entries)
+			channel.ChannelInfo = ChannelInfo{IsMultiKey: len(entries) > 1, MultiKeySize: len(entries), MultiKeyMode: "polling", MultiKeyStatusList: map[string]int{}}
+			for i, entry := range entries {
+				if entry.Disabled {
+					channel.ChannelInfo.MultiKeyStatusList[strconv.Itoa(i)] = 2
+				}
+			}
+		}
 	}
 	if channel.ChannelInfo.MultiKeyMode == "" {
 		channel.ChannelInfo = ChannelInfo{
@@ -961,6 +1011,9 @@ func (s *Store) CreateChannel(ctx context.Context, payload ChannelPayload) (Chan
 	payload = normalizeChannelPayload(payload)
 	if payload.APIKey == "" {
 		return Channel{}, errors.New("api_key is required")
+	}
+	if err := validateChannelConfig(payload); err != nil {
+		return Channel{}, err
 	}
 	now := time.Now().Unix()
 	if err := s.EnsureGroup(ctx, payload.Group); err != nil {
@@ -1018,20 +1071,50 @@ func (s *Store) UpdateChannel(ctx context.Context, id int64, payload ChannelPayl
 	if err != nil {
 		return Channel{}, err
 	}
+	return s.updateChannel(ctx, current, payload)
+}
+
+func (s *Store) updateChannel(ctx context.Context, current Channel, payload ChannelPayload) (Channel, error) {
+	id := current.ID
 	payload = normalizeChannelPayload(payload)
 	if err := s.EnsureGroup(ctx, payload.Group); err != nil {
 		return Channel{}, err
 	}
 	if payload.APIKey == "" {
+		if current.Type != payload.Type && (current.Type == codexChannelType || payload.Type == codexChannelType) {
+			return Channel{}, errors.New("provide new credentials when changing the channel type")
+		}
 		payload.APIKey = current.APIKey
+	} else if payload.Type == codexChannelType && current.Type == codexChannelType && payload.KeyMode == "append" && current.APIKey != payload.APIKey {
+		prev, err := channelCodexEntries(current)
+		if err != nil {
+			return Channel{}, err
+		}
+		extra, err := parseCodexCredentialEntries(payload.APIKey)
+		if err != nil {
+			return Channel{}, err
+		}
+		for _, e := range extra {
+			if err := appendMember(&prev, e); err != nil {
+				return Channel{}, err
+			}
+		}
+		encoded, err := json.Marshal(prev)
+		if err != nil {
+			return Channel{}, err
+		}
+		payload.APIKey = string(encoded)
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE channels SET
+	if err := validateChannelConfig(payload); err != nil {
+		return Channel{}, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE channels SET
 		type = ?, name = ?, group_name = ?, base_url = ?, api_key = ?, models = ?, enabled = ?,
 		input_price_per_1k = ?, output_price_per_1k = ?, priority = ?, weight = ?, test_model = ?,
 		openai_organization = ?, model_mapping = ?, status_code_mapping = ?, auto_ban = ?, tag = ?,
 		setting = ?, param_override = ?, header_override = ?, other = ?, other_info = ?, settings = ?,
 		remark = ?, updated_at = ?
-		WHERE id = ?`,
+		WHERE id = ? AND api_key = ?`,
 		payload.Type,
 		payload.Name,
 		payload.Group,
@@ -1057,10 +1140,13 @@ func (s *Store) UpdateChannel(ctx context.Context, id int64, payload ChannelPayl
 		normalizeJSONText(payload.Settings, current.Settings),
 		payload.Remark,
 		time.Now().Unix(),
-		id,
+		id, current.APIKey,
 	)
 	if err != nil {
 		return Channel{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return Channel{}, errors.New("channel credentials changed, reload and retry")
 	}
 	return s.GetChannel(ctx, id, false)
 }
@@ -1070,10 +1156,11 @@ func (s *Store) PatchChannel(ctx context.Context, id int64, payload ChannelPaylo
 	if err != nil {
 		return Channel{}, err
 	}
-	if _, fullUpdate := raw["name"]; fullUpdate {
-		return s.UpdateChannel(ctx, id, payload)
-	}
 	merged := channelToPayload(current)
+	merged.APIKey, merged.Key, merged.KeyMode = "", "", payload.KeyMode
+	if _, ok := raw["name"]; ok {
+		merged.Name = payload.Name
+	}
 	if _, ok := raw["type"]; ok {
 		merged.Type = payload.Type
 	}
@@ -1156,7 +1243,7 @@ func (s *Store) PatchChannel(ctx context.Context, id int64, payload ChannelPaylo
 	if _, ok := raw["remark"]; ok {
 		merged.Remark = payload.Remark
 	}
-	return s.UpdateChannel(ctx, id, merged)
+	return s.updateChannel(ctx, current, merged)
 }
 
 func channelToPayload(channel Channel) ChannelPayload {
@@ -1451,7 +1538,11 @@ func (s *Store) AllModels(ctx context.Context, onlyEnabled bool) ([]string, erro
 		if onlyEnabled && !channel.Enabled {
 			continue
 		}
-		for _, model := range modelList(channel.Models) {
+		selected := channel.enabledModels
+		if !onlyEnabled {
+			selected = modelList(channel.Models)
+		}
+		for _, model := range selected {
 			if _, ok := seen[model]; ok {
 				continue
 			}
@@ -2859,6 +2950,11 @@ func (s *Store) getGroup(ctx context.Context, id int64) (Group, error) {
 }
 
 func (s *Store) InsertUsageLog(ctx context.Context, log UsageLog) error {
+	return s.recordUsage(ctx, log, 0)
+}
+
+// Only newly reported usage debits a key. Historical repricing never bills it twice.
+func (s *Store) recordUsage(ctx context.Context, log UsageLog, keyID int64) error {
 	if log.CreatedAt == 0 {
 		log.CreatedAt = time.Now().Unix()
 	}
@@ -2868,9 +2964,14 @@ func (s *Store) InsertUsageLog(ctx context.Context, log UsageLog) error {
 	if strings.TrimSpace(log.Username) == "" {
 		log.Username = "local"
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO usage_logs
-		(created_at, channel_id, channel_name, account_id, account_email, username, group_name, model, endpoint, prompt_tokens, completion_tokens, total_tokens, cost, duration_ms, status_code, error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO usage_logs
+		(created_at, channel_id, channel_name, account_id, account_email, username, group_name, model, endpoint, prompt_tokens, completion_tokens, total_tokens, cost, duration_ms, status_code, error, account_ref, api_key_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		log.CreatedAt,
 		log.ChannelID,
 		log.ChannelName,
@@ -2887,15 +2988,27 @@ func (s *Store) InsertUsageLog(ctx context.Context, log UsageLog) error {
 		log.DurationMS,
 		log.StatusCode,
 		log.Error,
+		log.AccountRef,
+		keyID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if units := quotaFromCost(log.Cost); keyID > 0 && units > 0 && log.StatusCode >= 200 && log.StatusCode < 300 {
+		_, err = tx.ExecContext(ctx, `UPDATE api_keys SET used_quota = used_quota + ?,
+			remain_quota = CASE WHEN unlimited_quota = 1 THEN remain_quota ELSE MAX(0, remain_quota - ?) END WHERE id = ?`, units, units, keyID)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ListUsageLogs(ctx context.Context, limit int) ([]UsageLog, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, created_at, channel_id, channel_name, account_id, account_email, username, group_name, model, endpoint,
+	rows, err := s.db.QueryContext(ctx, `SELECT id, created_at, channel_id, channel_name, account_id, account_email, account_ref, username, group_name, model, endpoint,
 		prompt_tokens, completion_tokens, total_tokens, cost, duration_ms, status_code, error
 		FROM usage_logs ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
@@ -2905,7 +3018,7 @@ func (s *Store) ListUsageLogs(ctx context.Context, limit int) ([]UsageLog, error
 	out := make([]UsageLog, 0)
 	for rows.Next() {
 		var log UsageLog
-		if err := rows.Scan(&log.ID, &log.CreatedAt, &log.ChannelID, &log.ChannelName, &log.AccountID, &log.AccountEmail, &log.Username, &log.Group, &log.Model, &log.Endpoint, &log.PromptTokens, &log.CompletionTokens, &log.TotalTokens, &log.Cost, &log.DurationMS, &log.StatusCode, &log.Error); err != nil {
+		if err := rows.Scan(&log.ID, &log.CreatedAt, &log.ChannelID, &log.ChannelName, &log.AccountID, &log.AccountEmail, &log.AccountRef, &log.Username, &log.Group, &log.Model, &log.Endpoint, &log.PromptTokens, &log.CompletionTokens, &log.TotalTokens, &log.Cost, &log.DurationMS, &log.StatusCode, &log.Error); err != nil {
 			return nil, err
 		}
 		out = append(out, log)
@@ -2959,7 +3072,7 @@ func (s *Store) Dashboard(ctx context.Context) (Dashboard, error) {
 	if err != nil {
 		return Dashboard{}, err
 	}
-	dashboard.TopAccounts, err = s.topAccounts(ctx)
+	dashboard.TopAccounts, err = s.accountUsage(ctx, 0)
 	return dashboard, err
 }
 
@@ -3000,15 +3113,28 @@ func (s *Store) topChannels(ctx context.Context) ([]TopChannel, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) topAccounts(ctx context.Context) ([]TopAccount, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT channel_id, channel_name,
-		COALESCE(MAX(NULLIF(TRIM(account_id), '')), ''), COALESCE(MAX(NULLIF(TRIM(account_email), '')), ''),
-		COALESCE(SUM(cost), 0), COALESCE(SUM(total_tokens), 0), COALESCE(COUNT(*), 0)
+func (s *Store) accountUsage(ctx context.Context, channelID int64) ([]TopAccount, error) {
+	// A workspace ID can be shared. Merge pre-upgrade totals only when
+	// the workspace and email identify exactly one observed member.
+	rows, err := s.db.QueryContext(ctx, `WITH totals AS (
+		SELECT channel_id, MAX(channel_name) AS channel_name, account_id,
+			LOWER(TRIM(account_email)) AS email, account_ref,
+			SUM(cost) AS cost, SUM(total_tokens) AS tokens, COUNT(*) AS requests
 		FROM usage_logs
-		WHERE TRIM(account_id) <> '' OR TRIM(account_email) <> ''
-		GROUP BY channel_id, channel_name,
-			COALESCE(NULLIF(TRIM(account_id), ''), NULLIF(TRIM(account_email), ''))
-		ORDER BY SUM(cost) DESC, COUNT(*) DESC`)
+		WHERE (? = 0 OR channel_id = ?) AND (account_id <> '' OR account_email <> '' OR account_ref <> '')
+		GROUP BY channel_id, account_id, LOWER(TRIM(account_email)), account_ref
+	), members AS (
+		SELECT *, CASE WHEN account_ref = '' AND email <> ''
+			AND MIN(NULLIF(account_ref, '')) OVER identity_group = MAX(account_ref) OVER identity_group
+			THEN MAX(account_ref) OVER identity_group ELSE account_ref END AS ref
+		FROM totals
+		WINDOW identity_group AS (PARTITION BY channel_id, account_id, email)
+	)
+	SELECT channel_id, COALESCE((SELECT name FROM channels WHERE id = m.channel_id), MAX(channel_name)),
+		MAX(account_id), MAX(email), ref, SUM(cost), SUM(tokens), SUM(requests)
+	FROM members m
+	GROUP BY channel_id, ref, CASE WHEN ref = '' THEN account_id END, CASE WHEN ref = '' THEN email END
+	ORDER BY SUM(cost) DESC, SUM(requests) DESC`, channelID, channelID)
 	if err != nil {
 		return nil, err
 	}
@@ -3016,7 +3142,7 @@ func (s *Store) topAccounts(ctx context.Context) ([]TopAccount, error) {
 	out := make([]TopAccount, 0)
 	for rows.Next() {
 		var item TopAccount
-		if err := rows.Scan(&item.ChannelID, &item.ChannelName, &item.AccountID, &item.AccountEmail, &item.Cost, &item.Tokens, &item.Requests); err != nil {
+		if err := rows.Scan(&item.ChannelID, &item.ChannelName, &item.AccountID, &item.AccountEmail, &item.AccountRef, &item.Cost, &item.Tokens, &item.Requests); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

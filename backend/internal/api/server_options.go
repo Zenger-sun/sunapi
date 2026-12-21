@@ -15,6 +15,7 @@ import (
 )
 
 type serverOptionConfig struct {
+	coreRoutesOnly        bool
 	pluginInterceptorHost handlers.PluginInterceptorHost
 	extraMiddleware       []gin.HandlerFunc
 	engineConfigurator    func(*gin.Engine)
@@ -54,6 +55,11 @@ func effectiveSDKConfig(cfg *config.Config) *config.SDKConfig {
 		sdkCfg.RequestLog = false
 	}
 	return &sdkCfg
+}
+
+// WithCoreRoutesOnly omits standalone CLI integrations from an embedded gateway.
+func WithCoreRoutesOnly() ServerOption {
+	return func(o *serverOptionConfig) { o.coreRoutesOnly = true }
 }
 
 // WithMiddleware appends additional Gin middleware during server construction.

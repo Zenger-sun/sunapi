@@ -67,7 +67,7 @@ func (h *OpenAIAPIHandler) openAICompatImagesResponsesMainModels(c *gin.Context,
 	if h == nil || h.BaseAPIHandler == nil || h.AuthManager == nil {
 		return nil
 	}
-	group := imagesRequestGroup(c)
+	group := handlers.SunAPIRequestGroup(c)
 	result := make([]string, 0)
 	seen := make(map[string]struct{})
 	for _, provider := range openAICompatImageProviderKeys(imageModel) {
@@ -171,19 +171,8 @@ func imagesMainModelAuthUsable(auth *coreauth.Auth) bool {
 	return auth.Status == "" || auth.Status == coreauth.StatusActive
 }
 
-func imagesRequestGroup(c *gin.Context) string {
-	if c == nil {
-		return ""
-	}
-	raw, ok := c.Get("accessMetadata")
-	if !ok || raw == nil {
-		return ""
-	}
-	return imagesAccessMetadataString(raw, "api_key_group")
-}
-
 func injectImagesRequestGroup(c *gin.Context, payload []byte) []byte {
-	group := imagesRequestGroup(c)
+	group := handlers.SunAPIRequestGroup(c)
 	if group == "" || strings.EqualFold(group, "default") || len(bytes.TrimSpace(payload)) == 0 || !json.Valid(payload) {
 		return payload
 	}
@@ -192,24 +181,6 @@ func injectImagesRequestGroup(c *gin.Context, payload []byte) []byte {
 		return payload
 	}
 	return updated
-}
-
-func imagesAccessMetadataString(raw any, key string) string {
-	switch v := raw.(type) {
-	case map[string]string:
-		return strings.TrimSpace(v[key])
-	case map[string]any:
-		switch value := v[key].(type) {
-		case string:
-			return strings.TrimSpace(value)
-		case fmt.Stringer:
-			return strings.TrimSpace(value.String())
-		default:
-			return ""
-		}
-	default:
-		return ""
-	}
 }
 
 func modelsContainImageModel(models []*registry.ModelInfo, imageModel string) bool {

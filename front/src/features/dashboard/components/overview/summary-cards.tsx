@@ -372,7 +372,7 @@ export function SummaryCards() {
               <div className='max-h-72 divide-y overflow-y-auto'>
                 {dashboard.top_accounts.map((account) => (
                   <div
-                    key={`${account.channel_id}:${account.account_id || account.account_email}`}
+                    key={`${account.channel_id}:${account.account_ref || account.account_id}:${account.account_email || ''}`}
                     className='flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0'
                   >
                     <div className='min-w-0'>

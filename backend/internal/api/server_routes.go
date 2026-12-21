@@ -55,16 +55,19 @@ func (s *Server) setupRoutes() {
 	s.engine.GET("/healthz", healthzHandler)
 	s.engine.HEAD("/healthz", healthzHandler)
 
-	s.engine.GET("/management.html", s.serveManagementControlPanel)
+	if !s.coreRoutesOnly {
+		s.engine.GET("/management.html", s.serveManagementControlPanel)
+	}
 	openaiHandlers := openai.NewOpenAIAPIHandler(s.handlers)
 	geminiHandlers := gemini.NewGeminiAPIHandler(s.handlers)
 	claudeCodeHandlers := claude.NewClaudeCodeAPIHandler(s.handlers)
 	openaiResponsesHandlers := openai.NewOpenAIResponsesAPIHandler(s.handlers)
 	openaiResponsesHandlers.AccessManager = s.accessManager
-	s.codexLiveHandler = codexlive.NewHandler(s.handlers.AuthManager, s.cfg)
-	s.museCodeHandler = musecode.NewHandler(s.handlers.AuthManager, s.cfg)
-	s.museCodeHandler.SetModelListHooks(s.loadMuseCodeHomeModels, s.writeModelListResponse)
-
+	if !s.coreRoutesOnly {
+		s.codexLiveHandler = codexlive.NewHandler(s.handlers.AuthManager, s.cfg)
+		s.museCodeHandler = musecode.NewHandler(s.handlers.AuthManager, s.cfg)
+		s.museCodeHandler.SetModelListHooks(s.loadMuseCodeHomeModels, s.writeModelListResponse)
+	}
 	// OpenAI compatible API routes
 	v1 := s.engine.Group("/v1")
 	v1.Use(AuthMiddleware(s.accessManager))
@@ -74,7 +77,9 @@ func (s *Server) setupRoutes() {
 			c.Set(handlers.ModelDetailIDContextKey, strings.TrimPrefix(c.Param("model"), "/"))
 			s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers)(c)
 		})
-		v1.POST("/decisions", openaiHandlers.Decisions)
+		if !s.coreRoutesOnly {
+			v1.POST("/decisions", openaiHandlers.Decisions)
+		}
 		v1.POST("/files", openaiResponsesHandlers.UploadVideo)
 		v1.DELETE("/files/:file_id", openaiResponsesHandlers.DeleteVideo)
 		v1.POST("/chat/completions", openaiHandlers.ChatCompletions)
@@ -94,32 +99,35 @@ func (s *Server) setupRoutes() {
 		v1.POST("/responses", openaiResponsesHandlers.Responses)
 		v1.POST("/responses/compact", openaiResponsesHandlers.Compact)
 		v1.POST("/alpha/search", s.codexAlphaSearch)
-		v1.POST("/live", s.codexLiveHandler.Handle)
-		v1.GET("/live/:call_id", s.codexLiveHandler.HandleSideband)
+		if !s.coreRoutesOnly {
+			v1.POST("/live", s.codexLiveHandler.Handle)
+			v1.GET("/live/:call_id", s.codexLiveHandler.HandleSideband)
+		}
 	}
 
-	s.engine.GET("/v1/tunnel", s.handleWebsocketTunnel)
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodTrace, http.MethodConnect} {
-		s.engine.Handle(method, "/v1/tunnel", s.handleWebsocketTunnel)
+	if !s.coreRoutesOnly {
+		s.engine.GET("/v1/tunnel", s.handleWebsocketTunnel)
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodTrace, http.MethodConnect} {
+			s.engine.Handle(method, "/v1/tunnel", s.handleWebsocketTunnel)
+		}
+
+		realtimeAuth := realtimeAuthMiddleware(s.accessManager, s.codexLiveHandler)
+		standardAuth := realtimeStandardAuthMiddleware(s.accessManager)
+		s.engine.GET("/v1/realtime", realtimeAuth, s.codexLiveHandler.HandleRealtimeWebsocket)
+		s.engine.POST("/v1/realtime", realtimeAuth, s.codexLiveHandler.Handle)
+		s.engine.POST("/v1/realtime/calls", realtimeAuth, s.codexLiveHandler.Handle)
+		s.engine.GET("/v1/realtime/calls/:call_id", realtimeAuth, s.codexLiveHandler.HandleSideband)
+		s.engine.POST("/v1/realtime/client_secrets", standardAuth, s.codexLiveHandler.CreateClientSecret)
+		s.engine.POST("/v1/realtime/sessions", standardAuth, s.codexLiveHandler.CreateLegacySession)
+		s.engine.POST("/v1/realtime/transcription_sessions", standardAuth, s.codexLiveHandler.HandleTranscriptionSession)
+		s.engine.GET("/v1/realtime/translations", realtimeAuth, s.codexLiveHandler.HandleTranslation)
+		s.engine.POST("/v1/realtime/translations", realtimeAuth, s.codexLiveHandler.HandleTranslation)
+		s.engine.POST("/v1/realtime/translations/client_secrets", standardAuth, s.codexLiveHandler.HandleTranslation)
+		s.engine.POST("/v1/realtime/calls/:call_id/hangup", standardAuth, s.codexLiveHandler.HandleHangup)
+		s.engine.POST("/v1/realtime/calls/:call_id/accept", standardAuth, s.codexLiveHandler.HandleSIPControl)
+		s.engine.POST("/v1/realtime/calls/:call_id/reject", standardAuth, s.codexLiveHandler.HandleSIPControl)
+		s.engine.POST("/v1/realtime/calls/:call_id/refer", standardAuth, s.codexLiveHandler.HandleSIPControl)
 	}
-
-	realtimeAuth := realtimeAuthMiddleware(s.accessManager, s.codexLiveHandler)
-	standardAuth := realtimeStandardAuthMiddleware(s.accessManager)
-	s.engine.GET("/v1/realtime", realtimeAuth, s.codexLiveHandler.HandleRealtimeWebsocket)
-	s.engine.POST("/v1/realtime", realtimeAuth, s.codexLiveHandler.Handle)
-	s.engine.POST("/v1/realtime/calls", realtimeAuth, s.codexLiveHandler.Handle)
-	s.engine.GET("/v1/realtime/calls/:call_id", realtimeAuth, s.codexLiveHandler.HandleSideband)
-	s.engine.POST("/v1/realtime/client_secrets", standardAuth, s.codexLiveHandler.CreateClientSecret)
-	s.engine.POST("/v1/realtime/sessions", standardAuth, s.codexLiveHandler.CreateLegacySession)
-	s.engine.POST("/v1/realtime/transcription_sessions", standardAuth, s.codexLiveHandler.HandleTranscriptionSession)
-	s.engine.GET("/v1/realtime/translations", realtimeAuth, s.codexLiveHandler.HandleTranslation)
-	s.engine.POST("/v1/realtime/translations", realtimeAuth, s.codexLiveHandler.HandleTranslation)
-	s.engine.POST("/v1/realtime/translations/client_secrets", standardAuth, s.codexLiveHandler.HandleTranslation)
-	s.engine.POST("/v1/realtime/calls/:call_id/hangup", standardAuth, s.codexLiveHandler.HandleHangup)
-	s.engine.POST("/v1/realtime/calls/:call_id/accept", standardAuth, s.codexLiveHandler.HandleSIPControl)
-	s.engine.POST("/v1/realtime/calls/:call_id/reject", standardAuth, s.codexLiveHandler.HandleSIPControl)
-	s.engine.POST("/v1/realtime/calls/:call_id/refer", standardAuth, s.codexLiveHandler.HandleSIPControl)
-
 	openaiV1 := s.engine.Group("/openai/v1")
 	openaiV1.Use(AuthMiddleware(s.accessManager))
 	{
@@ -138,16 +146,17 @@ func (s *Server) setupRoutes() {
 		codexDirect.POST("/alpha/search", s.codexAlphaSearch)
 	}
 
-	// Muse Code CLI direct endpoints (beside /v1)
-	museCode := s.engine.Group("/muse-code")
-	museCode.Use(AuthMiddleware(s.accessManager))
-	{
-		museCode.GET("/models", s.museCodeHandler.HandleModels)
-		museCode.GET("/config", s.museCodeHandler.Handle)
-		museCode.POST("/search", s.museCodeHandler.Handle)
-		museCode.POST("/browser_open", s.museCodeHandler.Handle)
+	if !s.coreRoutesOnly {
+		// Muse Code CLI direct endpoints (beside /v1)
+		museCode := s.engine.Group("/muse-code")
+		museCode.Use(AuthMiddleware(s.accessManager))
+		{
+			museCode.GET("/models", s.museCodeHandler.HandleModels)
+			museCode.GET("/config", s.museCodeHandler.Handle)
+			museCode.POST("/search", s.museCodeHandler.Handle)
+			museCode.POST("/browser_open", s.museCodeHandler.Handle)
+		}
 	}
-
 	// Gemini compatible API routes
 	v1beta := s.engine.Group("/v1beta")
 	v1beta.Use(AuthMiddleware(s.accessManager))
@@ -170,6 +179,9 @@ func (s *Server) setupRoutes() {
 		})
 	})
 
+	if s.coreRoutesOnly {
+		return
+	}
 	// OAuth callback endpoints (reuse main server port)
 	// These endpoints receive provider redirects and persist
 	// the short-lived code/state for the waiting goroutine.
@@ -613,7 +625,7 @@ func (s *Server) codexAlphaSearch(c *gin.Context) {
 // AttachWebsocketRoute registers a websocket upgrade handler on the primary Gin engine.
 // Home mode does not support AI Studio and must not expose its websocket gateway.
 func (s *Server) AttachWebsocketRoute(path string, handler http.Handler) {
-	if s == nil || s.engine == nil || handler == nil {
+	if s == nil || s.coreRoutesOnly || s.engine == nil || handler == nil {
 		return
 	}
 	if cfg := s.getConfig(); cfg != nil && cfg.Home.Enabled {
@@ -679,7 +691,7 @@ func isAnthropicModelsRequest(c *gin.Context) bool {
 // route to the Claude handler, otherwise they route to the OpenAI handler.
 func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, claudeHandler *claude.ClaudeCodeAPIHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if grokbuild.IsGrokShellUserAgent(c.GetHeader("User-Agent")) {
+		if !s.coreRoutesOnly && grokbuild.IsGrokShellUserAgent(c.GetHeader("User-Agent")) {
 			s.handleGrokModels(c)
 			return
 		}

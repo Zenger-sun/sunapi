@@ -60,6 +60,7 @@ type Server struct {
 	codexLiveHandler *codexlive.Handler
 	museCodeHandler  *musecode.Handler
 	tunnelHub        *wstunnel.Hub
+	coreRoutesOnly   bool
 
 	// cfg holds the current server configuration.
 	cfgMu sync.RWMutex
@@ -172,7 +173,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	s := &Server{
 		engine:                       engine,
 		handlers:                     handlers.NewBaseAPIHandlers(effectiveSDKConfig(cfg), authManager),
-		tunnelHub:                    wstunnel.NewHub(wstunnel.Options{}),
+		coreRoutesOnly:               optionState.coreRoutesOnly,
 		cfg:                          cfg,
 		accessManager:                accessManager,
 		configFilePath:               configFilePath,
@@ -181,6 +182,10 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 		wsRoutes:                     make(map[string]struct{}),
 		pluginHost:                   optionState.pluginHost,
 		exampleAPIKeySafeModeEnabled: optionState.exampleAPIKeySafeMode,
+	}
+
+	if !s.coreRoutesOnly {
+		s.tunnelHub = wstunnel.NewHub(wstunnel.Options{})
 	}
 
 	// Resolve the interceptor host once so startup and reload share the same
@@ -250,23 +255,24 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	auth.SetTransientErrorCooldownSeconds(cfg.TransientErrorCooldownSeconds)
 	applySignatureCacheConfig(nil, cfg)
 	applyClaudeToolSearchConfig(cfg)
-	// Initialize management handler
-	s.mgmt = managementHandlers.NewHandler(cfg, configFilePath, authManager)
-	s.mgmtV8 = managementv8.NewHandler(authManager)
-	s.mgmt.SetPluginHost(optionState.pluginHost)
-	s.mgmt.SetConfigReloadHook(optionState.configReloadHook)
-	if optionState.localPassword != "" {
-		s.mgmt.SetLocalPassword(optionState.localPassword)
+	if !s.coreRoutesOnly {
+		s.mgmt = managementHandlers.NewHandler(cfg, configFilePath, authManager)
+		s.mgmtV8 = managementv8.NewHandler(authManager)
+		s.mgmt.SetPluginHost(optionState.pluginHost)
+		s.mgmt.SetConfigReloadHook(optionState.configReloadHook)
+		if optionState.localPassword != "" {
+			s.mgmt.SetLocalPassword(optionState.localPassword)
+		}
+		logDir := logging.ResolveLogDirectory(cfg)
+		s.mgmt.SetLogDirectory(logDir)
+		if optionState.postAuthHook != nil {
+			s.mgmt.SetPostAuthHook(optionState.postAuthHook)
+		}
+		if optionState.postAuthPersistHook != nil {
+			s.mgmt.SetPostAuthPersistHook(optionState.postAuthPersistHook)
+		}
+		s.localPassword = optionState.localPassword
 	}
-	logDir := logging.ResolveLogDirectory(cfg)
-	s.mgmt.SetLogDirectory(logDir)
-	if optionState.postAuthHook != nil {
-		s.mgmt.SetPostAuthHook(optionState.postAuthHook)
-	}
-	if optionState.postAuthPersistHook != nil {
-		s.mgmt.SetPostAuthPersistHook(optionState.postAuthPersistHook)
-	}
-	s.localPassword = optionState.localPassword
 
 	// Home heartbeat gate: when home is enabled, block all endpoints with 503 until the
 	// subscribe-config heartbeat connection is healthy.
@@ -283,7 +289,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	// Register management routes when configuration or environment secrets are available,
 	// or when a local management password is provided (e.g. TUI mode).
-	hasManagementSecret := cfg.RemoteManagement.SecretKey != "" || envManagementSecret || s.localPassword != ""
+	hasManagementSecret := !optionState.coreRoutesOnly && (cfg.RemoteManagement.SecretKey != "" || envManagementSecret || s.localPassword != "")
 	s.managementRoutesEnabled.Store(hasManagementSecret)
 	redisqueue.SetEnabled(hasManagementSecret || (cfg != nil && cfg.Home.Enabled))
 	if hasManagementSecret {

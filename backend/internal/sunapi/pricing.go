@@ -175,6 +175,11 @@ func pricingModelCandidates(model string) []string {
 }
 
 func resolvedUsagePrices(channel Channel, settings Settings, model string) (float64, float64) {
+	for _, p := range settings.ModelPrices {
+		if strings.EqualFold(p.Model, normalizePricingModelName(model)) {
+			return p.Input, p.Output
+		}
+	}
 	inputPrice := channel.InputPricePer1K
 	outputPrice := channel.OutputPricePer1K
 

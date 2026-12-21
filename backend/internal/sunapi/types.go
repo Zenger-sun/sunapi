@@ -2,23 +2,31 @@ package sunapi
 
 import "encoding/json"
 
+type ModelPrice struct {
+	Model  string  `json:"model"`
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+}
+
 type Settings struct {
-	SystemName              string  `json:"system_name" yaml:"system_name"`
-	ListenHost              string  `json:"listen_host" yaml:"listen_host"`
-	ListenPort              int     `json:"listen_port" yaml:"listen_port"`
-	DefaultGroup            string  `json:"default_group" yaml:"default_group"`
-	DefaultInputPricePer1K  float64 `json:"default_input_price_per_1k" yaml:"default_input_price_per_1k"`
-	DefaultOutputPricePer1K float64 `json:"default_output_price_per_1k" yaml:"default_output_price_per_1k"`
-	CurrencySymbol          string  `json:"currency_symbol" yaml:"currency_symbol"`
-	AutoOpenBrowser         bool    `json:"auto_open_browser" yaml:"auto_open_browser"`
-	DefaultStartPage        string  `json:"default_start_page" yaml:"default_start_page"`
-	ShowDashboard           bool    `json:"show_dashboard" yaml:"show_dashboard"`
-	ShowAPIKeys             bool    `json:"show_api_keys" yaml:"show_api_keys"`
-	ShowUsageLogs           bool    `json:"show_usage_logs" yaml:"show_usage_logs"`
-	ShowPlayground          bool    `json:"show_playground" yaml:"show_playground"`
+	ModelPrices             []ModelPrice `json:"model_prices" yaml:"model_prices,omitempty"`
+	SystemName              string       `json:"system_name" yaml:"system_name"`
+	ListenHost              string       `json:"listen_host" yaml:"listen_host"`
+	ListenPort              int          `json:"listen_port" yaml:"listen_port"`
+	DefaultGroup            string       `json:"default_group" yaml:"default_group"`
+	DefaultInputPricePer1K  float64      `json:"default_input_price_per_1k" yaml:"default_input_price_per_1k"`
+	DefaultOutputPricePer1K float64      `json:"default_output_price_per_1k" yaml:"default_output_price_per_1k"`
+	CurrencySymbol          string       `json:"currency_symbol" yaml:"currency_symbol"`
+	AutoOpenBrowser         bool         `json:"auto_open_browser" yaml:"auto_open_browser"`
+	DefaultStartPage        string       `json:"default_start_page" yaml:"default_start_page"`
+	ShowDashboard           bool         `json:"show_dashboard" yaml:"show_dashboard"`
+	ShowAPIKeys             bool         `json:"show_api_keys" yaml:"show_api_keys"`
+	ShowUsageLogs           bool         `json:"show_usage_logs" yaml:"show_usage_logs"`
+	ShowPlayground          bool         `json:"show_playground" yaml:"show_playground"`
 }
 
 type Channel struct {
+	enabledModels      []string    // Computed before credentials are removed from admin responses.
 	ID                 int64       `json:"id"`
 	Type               int         `json:"type"`
 	Name               string      `json:"name"`
@@ -61,6 +69,7 @@ type Channel struct {
 }
 
 type ChannelPayload struct {
+	KeyMode            string  `json:"key_mode"`
 	Type               int     `json:"type"`
 	Name               string  `json:"name"`
 	Group              string  `json:"group"`
@@ -268,6 +277,7 @@ type UsageLog struct {
 	ChannelName      string  `json:"channel_name"`
 	AccountID        string  `json:"account_id,omitempty"`
 	AccountEmail     string  `json:"account_email,omitempty"`
+	AccountRef       string  `json:"account_ref,omitempty"`
 	Username         string  `json:"username,omitempty"`
 	Group            string  `json:"group"`
 	Model            string  `json:"model"`
@@ -321,6 +331,7 @@ type TopAccount struct {
 	ChannelName  string  `json:"channel_name"`
 	AccountID    string  `json:"account_id,omitempty"`
 	AccountEmail string  `json:"account_email,omitempty"`
+	AccountRef   string  `json:"account_ref,omitempty"`
 	Cost         float64 `json:"cost"`
 	Tokens       int64   `json:"tokens"`
 	Requests     int64   `json:"requests"`
