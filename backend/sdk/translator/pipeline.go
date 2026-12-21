@@ -1,13 +1,41 @@
 package translator
 
-import "context"
+import (
+	"context"
+
+	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+)
 
 // RequestEnvelope represents a request in the translation pipeline.
 type RequestEnvelope struct {
+	Format    Format
+	Model     string
+	Stream    bool
+	Body      []byte
+	ModelInfo *registry.ModelInfo
+	// ConfigurationUpdatesChanged reports that a plugin normalizer modified Responses updates.
+	ConfigurationUpdatesChanged bool
+	// Err is a request-scoped translation failure. Callers must not send Body upstream when it is set.
+	Err error
+}
+
+// RequestDocEnvelope carries a translated request as an in-place *ojson.Doc so
+// downstream stages can continue mutating before a single final serialization.
+type RequestDocEnvelope struct {
 	Format Format
 	Model  string
 	Stream bool
-	Body   []byte
+	Doc    *ojson.Doc
+	// InputItems optionally holds the current elements of a top-level "input"
+	// JSON array when nested input items were edited in place on Doc, allowing
+	// callers to inspect items without re-materializing the full input array.
+	InputItems []ojson.Result
+	ModelInfo  *registry.ModelInfo
+	// ConfigurationUpdatesChanged reports that a plugin normalizer modified Responses updates.
+	ConfigurationUpdatesChanged bool
+	// Err is a request-scoped translation failure. Callers must not send Doc upstream when it is set.
+	Err error
 }
 
 // ResponseEnvelope represents a response in the translation pipeline.
@@ -63,10 +91,7 @@ func (p *Pipeline) UseResponse(mw ResponseMiddleware) {
 // TranslateRequest applies middleware and registry transformations.
 func (p *Pipeline) TranslateRequest(ctx context.Context, from, to Format, req RequestEnvelope) (RequestEnvelope, error) {
 	terminal := func(ctx context.Context, input RequestEnvelope) (RequestEnvelope, error) {
-		translated := p.registry.TranslateRequest(from, to, input.Model, input.Body, input.Stream)
-		input.Body = translated
-		input.Format = to
-		return input, nil
+		return p.registry.TranslateRequestEnvelope(ctx, from, to, input), nil
 	}
 
 	handler := terminal

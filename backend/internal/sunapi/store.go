@@ -16,7 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers/openai"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	_ "modernc.org/sqlite"
 )
 
@@ -3060,7 +3061,7 @@ func (s *Store) ChannelForUsage(ctx context.Context, apiKey, baseURL, provider s
 }
 
 func channelIDFromCompatProvider(provider string) (int64, bool) {
-	provider = strings.ToLower(strings.TrimSpace(provider))
+	provider = util.OpenAICompatibleProviderName(provider)
 	if !strings.HasPrefix(provider, "sunapi-") {
 		return 0, false
 	}

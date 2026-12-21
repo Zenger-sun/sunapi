@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	sdkaccess "github.com/router-for-me/CLIProxyAPI/v7/sdk/access"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 )
 
 const sqliteAPIKeyAccessProviderType = "sunapi-sqlite-api-key"

@@ -10,14 +10,15 @@ import (
 	"net/url"
 	"strings"
 
-	codexauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/executor"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
+	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	"github.com/tidwall/gjson"
 )
 
-const codexChannelClientVersion = "0.135.0"
+const codexChannelClientVersion = codexauth.CatalogClientVersion
+const codexChannelUserAgent = "SunAPI (Codex/" + codexChannelClientVersion + ")"
 
 var errCodexModelUnavailable = errors.New("This model is unavailable for the current ChatGPT account. Fetch models for this channel and select a listed model.")
 
@@ -132,7 +133,7 @@ func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.C
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(account.AccessToken))
 	req.Header.Set("Chatgpt-Account-Id", strings.TrimSpace(account.AccountID))
 	req.Header.Set("Originator", "codex-tui")
-	req.Header.Set("User-Agent", "codex-tui/"+codexChannelClientVersion)
+	req.Header.Set("User-Agent", codexChannelUserAgent)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}

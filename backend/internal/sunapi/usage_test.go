@@ -8,8 +8,16 @@ import (
 	"testing"
 	"time"
 
-	coreusage "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
+	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
+
+func TestChannelIDFromCompatProvider(t *testing.T) {
+	for _, provider := range []string{"sunapi-17-example", "openai-compatible-sunapi-17-example"} {
+		if id, ok := channelIDFromCompatProvider(provider); !ok || id != 17 {
+			t.Fatalf("channel ID for %q = %d, %v", provider, id, ok)
+		}
+	}
+}
 
 func TestUsagePluginBillsChannelWhenSourceIsNotAPIKey(t *testing.T) {
 	ctx := context.Background()
@@ -40,9 +48,10 @@ func TestUsagePluginBillsChannelWhenSourceIsNotAPIKey(t *testing.T) {
 		Alias:       "gpt-5.5",
 		RequestedAt: time.Now(),
 		Detail: coreusage.Detail{
-			InputTokens:  1000,
-			OutputTokens: 1000,
-			TotalTokens:  2000,
+			InputTokens:     1000,
+			OutputTokens:    1000,
+			ReasoningTokens: 400,
+			TotalTokens:     2000,
 		},
 	})
 
@@ -54,6 +63,9 @@ func TestUsagePluginBillsChannelWhenSourceIsNotAPIKey(t *testing.T) {
 		t.Fatalf("got %d usage logs, want 1", len(logs))
 	}
 	wantCost := UsageCostForModel(channel, Settings{}, 1, "gpt-5.5", 1000, 1000)
+	if logs[0].CompletionTokens != 1000 || logs[0].TotalTokens != 2000 {
+		t.Fatalf("unexpected output and total tokens: %d, %d", logs[0].CompletionTokens, logs[0].TotalTokens)
+	}
 	if logs[0].ChannelID != channel.ID {
 		t.Fatalf("usage log channel ID = %d, want %d", logs[0].ChannelID, channel.ID)
 	}

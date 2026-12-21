@@ -7,15 +7,33 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	log "github.com/sirupsen/logrus"
 )
 
+const openAICompatibleProviderPrefix = "openai-compatible-"
+
+// OpenAICompatibleProviderKey returns the internal provider key for an OpenAI-compatible provider.
+func OpenAICompatibleProviderKey(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || name == "openai-compatibility" || strings.HasPrefix(name, openAICompatibleProviderPrefix) {
+		if name == "" {
+			return "openai-compatibility"
+		}
+		return name
+	}
+	return openAICompatibleProviderPrefix + name
+}
+
+// OpenAICompatibleProviderName accepts both legacy names and v8 provider keys.
+func OpenAICompatibleProviderName(provider string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(provider)), openAICompatibleProviderPrefix)
+}
+
 // GetProviderName determines all AI service providers capable of serving a registered model.
 // It first queries the global model registry to retrieve the providers backing the supplied model name.
-// When the model has not been registered yet, it falls back to legacy string heuristics to infer
-// potential providers.
+// Legacy inference for unregistered names only considers configured providers.
 //
 // Supported providers include (but are not limited to):
 //   - "gemini" for Google's Gemini family
@@ -51,13 +69,20 @@ func GetProviderName(modelName string) []string {
 	for _, provider := range registry.GetGlobalRegistry().GetModelProviders(modelName) {
 		appendProvider(provider)
 	}
+	if len(providers) == 0 && strings.ToLower(modelName) != modelName {
+		for _, provider := range registry.GetGlobalRegistry().GetModelProviders(strings.ToLower(modelName)) {
+			appendProvider(provider)
+		}
+	}
 
 	if len(providers) > 0 {
 		return providers
 	}
 
 	for _, provider := range fallbackProviderNames(modelName) {
-		appendProvider(provider)
+		if len(registry.GetGlobalRegistry().GetAvailableModelsByProvider(provider)) > 0 {
+			appendProvider(provider)
+		}
 	}
 
 	return providers
@@ -78,14 +103,16 @@ func fallbackProviderNames(modelName string) []string {
 		return nil
 	}
 
+	// Image endpoints resolve provider prefixes and validate route ownership themselves.
+	if strings.HasPrefix(model, "grok-imagine-") || strings.HasPrefix(model, "gpt-image-") {
+		return nil
+	}
 	if static := registry.LookupStaticModelInfo(model); static != nil {
 		switch strings.ToLower(strings.TrimSpace(static.Type)) {
 		case "claude":
 			return []string{"claude"}
 		case "gemini":
 			return []string{"gemini"}
-		case "gemini-cli":
-			return []string{"gemini-cli"}
 		case "aistudio":
 			return []string{"aistudio"}
 		case "kimi":
@@ -101,7 +128,7 @@ func fallbackProviderNames(modelName string) []string {
 	case strings.HasPrefix(model, "claude-"):
 		return []string{"claude"}
 	case strings.HasPrefix(model, "gemini-"):
-		return []string{"gemini", "vertex", "gemini-cli", "aistudio"}
+		return []string{"gemini", "vertex", "aistudio"}
 	case strings.HasPrefix(model, "gpt-"), strings.HasPrefix(model, "o1"), strings.HasPrefix(model, "o3"), strings.HasPrefix(model, "o4"), strings.Contains(model, "codex"):
 		return []string{"codex"}
 	case strings.HasPrefix(model, "grok-"):
@@ -113,15 +140,20 @@ func fallbackProviderNames(modelName string) []string {
 }
 
 // ResolveAutoModel resolves the "auto" model name to an actual available model.
-// It uses an empty handler type to get any available model from the registry.
+// If "auto" is explicitly registered by any provider in the global registry,
+// it is preserved so requests route to that provider instead of the global fallback.
+// Otherwise it uses an empty handler type to get any available model from the registry.
 //
 // Parameters:
 //   - modelName: The model name to check (should be "auto")
 //
 // Returns:
-//   - string: The resolved model name, or the original if not "auto" or resolution fails
+//   - string: The resolved model name, or the original if not "auto", explicitly registered, or resolution fails
 func ResolveAutoModel(modelName string) string {
 	if modelName != "auto" {
+		return modelName
+	}
+	if len(GetProviderName(modelName)) > 0 {
 		return modelName
 	}
 
@@ -249,7 +281,7 @@ func MaskAuthorizationHeader(value string) string {
 //
 // Behavior by header key (case-insensitive):
 //   - "Authorization": Preserve the auth type prefix (e.g., "Bearer ") and mask only the credential part.
-//   - Headers containing "api-key": Mask the entire value using HideAPIKey.
+//   - Headers containing "api-key", "apikey", "token", "secret", or "cookie": Mask the entire value using HideAPIKey.
 //   - Others: Return the original value unchanged.
 //
 // Parameters:
@@ -261,12 +293,15 @@ func MaskAuthorizationHeader(value string) string {
 func MaskSensitiveHeaderValue(key, value string) string {
 	lowerKey := strings.ToLower(strings.TrimSpace(key))
 	switch {
+	case lowerKey == "copilot-session-token":
+		return "[REDACTED]"
 	case strings.Contains(lowerKey, "authorization"):
 		return MaskAuthorizationHeader(value)
 	case strings.Contains(lowerKey, "api-key"),
 		strings.Contains(lowerKey, "apikey"),
 		strings.Contains(lowerKey, "token"),
-		strings.Contains(lowerKey, "secret"):
+		strings.Contains(lowerKey, "secret"),
+		strings.Contains(lowerKey, "cookie"):
 		return HideAPIKey(value)
 	default:
 		return value
@@ -317,7 +352,9 @@ func shouldMaskQueryParam(key string) bool {
 		return false
 	}
 	key = strings.TrimSuffix(key, "[]")
-	if key == "key" || strings.Contains(key, "api-key") || strings.Contains(key, "apikey") || strings.Contains(key, "api_key") {
+	// The management API deletes a client API key by ?value=<key>, so a plain
+	// "value" parameter can carry a full secret into the request log.
+	if key == "key" || key == "value" || strings.Contains(key, "api-key") || strings.Contains(key, "apikey") || strings.Contains(key, "api_key") {
 		return true
 	}
 	if strings.Contains(key, "token") || strings.Contains(key, "secret") {

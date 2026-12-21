@@ -13,11 +13,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/runtime/executor"
-	_ "github.com/router-for-me/CLIProxyAPI/v7/internal/translator"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
+	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/tidwall/gjson"
 )
 
@@ -46,7 +45,11 @@ func TestCodexChannelUsesCPARuntimeAndDefaultEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := coreauth.NewManager(nil, nil, nil)
-	manager.RegisterExecutor(executor.NewCodexAutoExecutor(&config.Config{}))
+	cfg, err := NewConfigWriter(store, "", "").Build(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.RegisterExecutor(executor.NewCodexAutoExecutor(cfg))
 	reg := registry.GetGlobalRegistry()
 	register := func(id, token string) {
 		t.Helper()
@@ -77,6 +80,9 @@ func TestCodexChannelUsesCPARuntimeAndDefaultEndpoint(t *testing.T) {
 	manager.SetRoundTripperProvider(codexTestTransport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != "https://chatgpt.com/backend-api/codex/responses" || req.Method != http.MethodPost {
 			t.Errorf("unexpected Codex request %s %s", req.Method, req.URL)
+		}
+		if req.UserAgent() != codexChannelUserAgent {
+			t.Errorf("unexpected client version for channel test: %s", req.UserAgent())
 		}
 		if req.Header.Get("Authorization") != "Bearer live" || req.Header.Get("Chatgpt-Account-Id") != "test-account" {
 			t.Error("expected fresh credentials for the selected channel")
@@ -133,7 +139,7 @@ func TestCodexChannelUsesCPARuntimeAndDefaultEndpoint(t *testing.T) {
 
 func TestFetchCodexAccountModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/codex/models" || r.URL.Query().Get("client_version") == "" || r.Method != http.MethodGet {
+		if r.URL.Path != "/codex/models" || r.URL.Query().Get("client_version") != "0.177.1" || r.UserAgent() != codexChannelUserAgent || r.Method != http.MethodGet {
 			t.Errorf("unexpected model lookup %s %s", r.Method, r.URL)
 		}
 		if r.Header.Get("Authorization") != "Bearer live" || r.Header.Get("Chatgpt-Account-Id") != "acct" {

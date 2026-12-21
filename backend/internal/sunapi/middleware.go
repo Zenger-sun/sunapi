@@ -13,13 +13,18 @@ import (
 
 func BlockBundledManagementRoutes() gin.HandlerFunc {
 	blockedExact := map[string]struct{}{
-		"/management.html":    {},
-		"/anthropic/callback": {},
-		"/codex/callback":     {},
-		"/google/callback":    {},
+		"/management.html":       {},
+		"/anthropic/callback":    {},
+		"/codex/callback":        {},
+		"/google/callback":       {},
+		"/antigravity/callback":  {},
+		"/google-ultra/callback": {},
+		"/devin/callback":        {},
+		"/callback":              {},
 	}
 	blockedPrefixes := []string{
 		"/v0/management",
+		"/v8/management",
 		"/v0/resource/plugins",
 	}
 

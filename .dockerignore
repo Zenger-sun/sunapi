@@ -1,10 +1,17 @@
 .git
+.cache
+.gocache
+.gomodcache
+.tmp-go-cache-*
 .env
 build
 front/node_modules
 front/dist
 front/.tanstack
 backend/.cache
+backend/.gocache
+backend/internal/sunstatic/dist
+backend/*.exe
 backend/.gocache-local
 backend/.live-agent-data
 backend/.tmp

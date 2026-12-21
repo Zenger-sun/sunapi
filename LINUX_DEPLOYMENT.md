@@ -18,9 +18,17 @@ Docker Compose binds SunAPI to `127.0.0.1:8317` and starts Nginx on host port `8
 
 The named `sunapi-data` volume contains sensitive account tokens and the database. Back it up as a secret and restrict access to it. To apply updates, rebuild the image and keep this volume.
 
+## Upgrading an existing deployment
+
+SunAPI embeds [CLIProxyAPI v8.1.33](https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.33) at commit `eaa493953b0e41801e6db03d7deda2367e3f0bab` with local changes for channel routing, account selection and usage reporting.
+
+Back up the existing data volume and keep the existing `.env`. Run `docker compose -f docker-compose.sunapi.yml up -d --build` from the same directory to reuse the volume. Avoid `down -v` because it removes the database and credentials.
+
+After upgrading, fetch models again in the Codex channel editor. Review the returned IDs before saving. The upgrade preserves the existing model selection. Availability depends on the Codex catalog for the authorized account and workspace.
+
 ## Build a Linux binary
 
-Build on Linux or use Go and Node.js versions compatible with the project. The script creates `build/sunapi_linux_amd64` by default.
+Use Go 1.26.10 or later (the module selects Go 1.26.12) and Node.js 22 with npm. The script creates `build/sunapi_linux_amd64` by default.
 
 ```sh
 bash scripts/build-linux.sh

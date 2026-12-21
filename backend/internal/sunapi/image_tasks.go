@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers/openai"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/sjson"
 )

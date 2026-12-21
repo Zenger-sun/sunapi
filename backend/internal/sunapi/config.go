@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,6 +52,8 @@ func (w *ConfigWriter) Build(ctx context.Context) (*config.Config, error) {
 			},
 		},
 	}
+	cfg.CodexHeaderDefaults.UserAgent = codexChannelUserAgent
+	cfg.Routing.Strategy = "weighted-round-robin"
 	cfg.Plugins.Enabled = false
 	cfg.RemoteManagement.AllowRemote = false
 	cfg.RemoteManagement.DisableControlPanel = true

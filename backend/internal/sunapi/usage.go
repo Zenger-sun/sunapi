@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	coreusage "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/usage"
+	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -28,11 +28,17 @@ func (p *UsagePlugin) HandleUsage(ctx context.Context, record coreusage.Record) 
 	defer cancel()
 	ctx = usageCtx
 
-	inputTokens := record.Detail.InputTokens
-	outputTokens := record.Detail.OutputTokens + record.Detail.ReasoningTokens
-	totalTokens := record.Detail.TotalTokens
-	if totalTokens == 0 {
-		totalTokens = inputTokens + outputTokens
+	detail := coreusage.EnsureTokenBreakdownForProvider(record.Detail, record.Provider, record.ExecutorType)
+	// CPA normalizes providers that include reasoning in output and those that report it separately.
+	breakdown := detail.TokenBreakdown
+	inputTokens, outputTokens, totalTokens := breakdown.Input.TotalTokens, breakdown.Output.TotalTokens, breakdown.TotalTokens
+	if breakdown.Quality != coreusage.TokenAccountingQualityComplete {
+		// Keep raw buckets for partial or legacy records without guessing token overlap.
+		inputTokens, outputTokens = detail.InputTokens, detail.OutputTokens
+		totalTokens = detail.TotalTokens
+		if totalTokens == 0 {
+			totalTokens = inputTokens + outputTokens
+		}
 	}
 
 	statusCode := 200

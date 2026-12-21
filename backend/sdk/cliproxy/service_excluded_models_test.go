@@ -7,22 +7,22 @@ import (
 	"strings"
 	"testing"
 
-	internalregistry "github.com/router-for-me/CLIProxyAPI/v7/internal/registry"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	internalregistry "github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-func TestRegisterModelsForAuth_UsesPreMergedExcludedModelsAttribute(t *testing.T) {
+func TestRegisterModelsForAuth_CredentialExcludedModelsOverrideGlobal(t *testing.T) {
 	service := &Service{
 		cfg: &config.Config{
 			OAuthExcludedModels: map[string][]string{
-				"gemini-cli": {"gemini-2.5-pro"},
+				"gemini": {"gemini-2.5-pro"},
 			},
 		},
 	}
 	auth := &coreauth.Auth{
-		ID:       "auth-gemini-cli",
-		Provider: "gemini-cli",
+		ID:       "auth-gemini",
+		Provider: "gemini",
 		Status:   coreauth.StatusActive,
 		Attributes: map[string]string{
 			"auth_kind":       "oauth",
@@ -38,9 +38,9 @@ func TestRegisterModelsForAuth_UsesPreMergedExcludedModelsAttribute(t *testing.T
 
 	service.registerModelsForAuth(context.Background(), auth)
 
-	models := registry.GetAvailableModelsByProvider("gemini-cli")
+	models := registry.GetAvailableModelsByProvider("gemini")
 	if len(models) == 0 {
-		t.Fatal("expected gemini-cli models to be registered")
+		t.Fatal("expected gemini models to be registered")
 	}
 
 	for _, model := range models {
@@ -68,36 +68,57 @@ func TestRegisterModelsForAuth_UsesPreMergedExcludedModelsAttribute(t *testing.T
 	}
 }
 
-func TestRegisterModelsForAuth_UsesSunAPICodexChannelModels(t *testing.T) {
-	service := &Service{}
+func TestRegisterModelsForAuth_MetaOAuthAliasAndExcludedModels(t *testing.T) {
+	service := &Service{
+		cfg: &config.Config{
+			OAuthExcludedModels: map[string][]string{
+				"meta": {"muse-spark-1.1"},
+			},
+			OAuthModelAlias: map[string][]config.OAuthModelAlias{
+				"meta": {{Name: "muse-spark-1.3", Alias: "muse-latest"}},
+			},
+		},
+	}
 	auth := &coreauth.Auth{
-		ID:       "auth-sunapi-codex-model-list",
-		Provider: "codex",
+		ID:       "auth-meta-oauth",
+		Provider: "meta",
 		Status:   coreauth.StatusActive,
-		Metadata: map[string]any{
-			"sunapi_models": "gpt-6.3-astra, gpt-5.5, gpt-6.3-astra",
+		Attributes: map[string]string{
+			"auth_kind": "oauth",
+			"api_key":   "LLM|minted",
 		},
 	}
 
-	modelRegistry := internalregistry.GetGlobalRegistry()
-	modelRegistry.UnregisterClient(auth.ID)
+	registry := GlobalModelRegistry()
+	registry.UnregisterClient(auth.ID)
 	t.Cleanup(func() {
-		modelRegistry.UnregisterClient(auth.ID)
+		registry.UnregisterClient(auth.ID)
 	})
 
 	service.registerModelsForAuth(context.Background(), auth)
 
-	models := modelRegistry.GetModelsForClient(auth.ID)
-	seen := map[string]bool{}
+	models := registry.GetModelsForClient(auth.ID)
+	if len(models) == 0 {
+		t.Fatal("expected meta models to be registered")
+	}
+
+	seenLatest := false
 	for _, model := range models {
-		if model != nil {
-			seen[strings.TrimSpace(model.ID)] = true
+		if model == nil {
+			continue
+		}
+		modelID := strings.TrimSpace(model.ID)
+		switch {
+		case strings.EqualFold(modelID, "muse-spark-1.1"):
+			t.Fatalf("expected model %q to be excluded by oauth-excluded-models", modelID)
+		case strings.EqualFold(modelID, "muse-spark-1.3"):
+			t.Fatalf("expected model %q to be renamed by oauth-model-alias", modelID)
+		case strings.EqualFold(modelID, "muse-latest"):
+			seenLatest = true
 		}
 	}
-	for _, want := range []string{"gpt-6.3-astra", "gpt-5.5"} {
-		if !seen[want] {
-			t.Fatalf("SunAPI channel model %q was not registered for the Codex account", want)
-		}
+	if !seenLatest {
+		t.Fatal("expected oauth-model-alias to expose muse-latest")
 	}
 }
 
@@ -167,18 +188,82 @@ func TestRegisterModelsForAuth_OpenAICompatibilityImageModelType(t *testing.T) {
 	if chatModel.Thinking == nil {
 		t.Fatal("expected chat model to keep default thinking support")
 	}
-	if !internalregistryHasLevel(chatModel.Thinking.Levels, "xhigh") {
-		t.Fatalf("chat model thinking levels = %v, want xhigh", chatModel.Thinking.Levels)
-	}
 }
 
-func internalregistryHasLevel(levels []string, target string) bool {
-	for _, level := range levels {
-		if strings.EqualFold(strings.TrimSpace(level), target) {
-			return true
+func TestRegisterModelsForAuth_OpenAICompatibilityInputModalities(t *testing.T) {
+	service := &Service{
+		cfg: &config.Config{
+			OpenAICompatibility: []config.OpenAICompatibility{
+				{
+					Name:    "mimo",
+					BaseURL: "https://example.com/v1",
+					Models: []config.OpenAICompatibilityModel{
+						{
+							Name:             "mimo-v2.5-pro",
+							Alias:            "mimo-v2.5-pro",
+							InputModalities:  []string{"text", "image"},
+							OutputModalities: []string{"text"},
+						},
+						{Name: "upstream-image", Alias: "compat-image", Image: true},
+					},
+				},
+			},
+		},
+	}
+	auth := &coreauth.Auth{
+		ID:       "auth-openai-compat-modalities",
+		Provider: "openai-compatibility",
+		Status:   coreauth.StatusActive,
+		Attributes: map[string]string{
+			"auth_kind":    "api_key",
+			"compat_name":  "mimo",
+			"provider_key": "mimo",
+		},
+	}
+
+	modelRegistry := internalregistry.GetGlobalRegistry()
+	modelRegistry.UnregisterClient(auth.ID)
+	t.Cleanup(func() {
+		modelRegistry.UnregisterClient(auth.ID)
+	})
+
+	service.registerModelsForAuth(context.Background(), auth)
+
+	models := modelRegistry.GetModelsForClient(auth.ID)
+	var visionModel *internalregistry.ModelInfo
+	var imageEndpointModel *internalregistry.ModelInfo
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		switch strings.TrimSpace(model.ID) {
+		case "mimo-v2.5-pro":
+			visionModel = model
+		case "compat-image":
+			imageEndpointModel = model
 		}
 	}
-	return false
+	if visionModel == nil {
+		t.Fatal("expected mimo-v2.5-pro to be registered")
+	}
+	if visionModel.Type != "openai-compatibility" {
+		t.Fatalf("vision model type = %q, want openai-compatibility", visionModel.Type)
+	}
+	if got := strings.Join(visionModel.SupportedInputModalities, ","); got != "text,image" {
+		t.Fatalf("SupportedInputModalities = %q, want text,image", got)
+	}
+	if got := strings.Join(visionModel.SupportedOutputModalities, ","); got != "text" {
+		t.Fatalf("SupportedOutputModalities = %q, want text", got)
+	}
+	if imageEndpointModel == nil {
+		t.Fatal("expected compat-image to be registered")
+	}
+	if imageEndpointModel.Type != internalregistry.OpenAIImageModelType {
+		t.Fatalf("image endpoint model type = %q, want %q", imageEndpointModel.Type, internalregistry.OpenAIImageModelType)
+	}
+	if len(imageEndpointModel.SupportedInputModalities) != 0 {
+		t.Fatalf("image endpoint model should not inherit chat input modalities: %+v", imageEndpointModel.SupportedInputModalities)
+	}
 }
 
 func TestRegisterModelsForAuth_AntigravityFetchesWebSearchCapability(t *testing.T) {
@@ -201,9 +286,10 @@ func TestRegisterModelsForAuth_AntigravityFetchesWebSearchCapability(t *testing.
 					},
 					"fetched-only-search-model": {
 						"displayName": "Fetched Only Search Model"
-					}
+					},
+					"not-enabled": {"enabled": false}
 				},
-				"webSearchModelIds": ["gemini-3.1-flash-lite", "fetched-only-search-model"]
+				"webSearchModelIds": ["gemini-3.1-flash-lite", "fetched-only-search-model", "capability-only"]
 			}`))
 	}))
 	defer server.Close()
@@ -228,6 +314,7 @@ func TestRegisterModelsForAuth_AntigravityFetchesWebSearchCapability(t *testing.
 	})
 
 	service.registerModelsForAuth(context.Background(), auth)
+	service.WaitAntigravityProbes()
 	if !sawFetch {
 		t.Fatal("expected fetchAvailableModels request")
 	}
@@ -249,12 +336,14 @@ func TestRegisterModelsForAuth_AntigravityFetchesWebSearchCapability(t *testing.
 		switch strings.TrimSpace(model.ID) {
 		case "gemini-3.1-flash-lite":
 			webSearchModel = model
-		case "gemini-3-flash-agent":
+		case "gemini-pro-agent":
 			agentModel = model
 		case "gpt-oss-120b-medium":
 			staticOnlyModel = model
 		case "fetched-only-search-model":
 			fetchedOnlyModel = model
+		case "capability-only", "not-enabled":
+			t.Fatalf("model without an enabled descriptor was registered: %s", model.ID)
 		}
 	}
 	if webSearchModel == nil {
@@ -270,16 +359,78 @@ func TestRegisterModelsForAuth_AntigravityFetchesWebSearchCapability(t *testing.
 	if webSearchModel.ContextLength != staticWebSearchModel.ContextLength || webSearchModel.MaxCompletionTokens != staticWebSearchModel.MaxCompletionTokens {
 		t.Fatalf("static token limits should be preserved, got=%#v static=%#v", webSearchModel, staticWebSearchModel)
 	}
-	if agentModel == nil {
-		t.Fatal("expected gemini-3-flash-agent to be registered")
+	if agentModel != nil || staticOnlyModel != nil {
+		t.Fatal("models absent from the account catalog must not be registered")
 	}
-	if agentModel.SupportsWebSearch {
-		t.Fatal("gemini-3-flash-agent should not support web search")
+	if fetchedOnlyModel == nil || !fetchedOnlyModel.SupportsWebSearch || fetchedOnlyModel.DisplayName != "Fetched Only Search Model" {
+		t.Fatalf("verified fetched-only model lost its descriptor or capability: %#v", fetchedOnlyModel)
 	}
-	if staticOnlyModel == nil {
-		t.Fatal("expected static-only Antigravity model to remain registered")
+}
+
+func TestRegisterModelsForAuth_DevinSWE16SlowIncluded(t *testing.T) {
+	service := &Service{}
+	auth := &coreauth.Auth{
+		ID:       "auth-devin-test-swe16slow",
+		Provider: "devin",
+		Status:   coreauth.StatusActive,
+		Attributes: map[string]string{
+			"auth_kind": "oauth",
+		},
 	}
-	if fetchedOnlyModel != nil {
-		t.Fatalf("fetched-only model should not be registered: %#v", fetchedOnlyModel)
+
+	registry := GlobalModelRegistry()
+	registry.UnregisterClient(auth.ID)
+	t.Cleanup(func() {
+		registry.UnregisterClient(auth.ID)
+	})
+
+	service.registerModelsForAuth(context.Background(), auth)
+
+	models := registry.GetModelsForClient(auth.ID)
+	var foundSlow *internalregistry.ModelInfo
+	for _, m := range models {
+		if m != nil && m.ID == "devin/swe-1-6-slow" {
+			foundSlow = m
+			break
+		}
+	}
+	if foundSlow == nil {
+		t.Fatal("expected devin/swe-1-6-slow to be registered for devin auth")
+	}
+	if foundSlow.DisplayName != "SWE-1.6 Slow" {
+		t.Errorf("DisplayName = %q, want 'SWE-1.6 Slow'", foundSlow.DisplayName)
+	}
+}
+
+func TestRegisterModelsForAuth_UsesSunAPICodexChannelModels(t *testing.T) {
+	service := &Service{}
+	auth := &coreauth.Auth{
+		ID:       "auth-sunapi-codex-model-list",
+		Provider: "codex",
+		Status:   coreauth.StatusActive,
+		Metadata: map[string]any{
+			"sunapi_models": "gpt-6.3-astra, gpt-5.5, gpt-6.3-astra",
+		},
+	}
+
+	modelRegistry := internalregistry.GetGlobalRegistry()
+	modelRegistry.UnregisterClient(auth.ID)
+	t.Cleanup(func() {
+		modelRegistry.UnregisterClient(auth.ID)
+	})
+
+	service.registerModelsForAuth(context.Background(), auth)
+
+	models := modelRegistry.GetModelsForClient(auth.ID)
+	seen := map[string]bool{}
+	for _, model := range models {
+		if model != nil {
+			seen[strings.TrimSpace(model.ID)] = true
+		}
+	}
+	for _, want := range []string{"gpt-6.3-astra", "gpt-5.5"} {
+		if !seen[want] {
+			t.Fatalf("SunAPI channel model %q was not registered for the Codex account", want)
+		}
 	}
 }

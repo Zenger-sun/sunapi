@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	codexauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
+	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 )
 
 const codexChannelType = 57
@@ -194,6 +194,7 @@ func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *Conf
 				return
 			}
 			credential.IDToken = tokenData.IDToken
+			credential.PlanType = tokenData.PlanType
 			credential.AccessToken = tokenData.AccessToken
 			credential.RefreshToken = tokenData.RefreshToken
 			credential.AccountID = tokenData.AccountID

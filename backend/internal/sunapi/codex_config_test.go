@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v7/internal/watcher/synthesizer"
-	sdkauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
+	sdkauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 )
 
 func TestParseCodexCredentialEntriesSupportsObjectArrayAndLines(t *testing.T) {
@@ -89,7 +89,10 @@ func TestConfigWriterSyncsCodexPoolWithPrivateFilesAndPreservesExternalAuth(t *t
 		if credential["sunapi_group"] != "team" {
 			t.Fatalf("sunapi_group = %v, want team", credential["sunapi_group"])
 		}
-		reloaded := synthesizer.SynthesizeAuthFile(&synthesizer.SynthesisContext{AuthDir: authDir}, filepath.Join(authDir, entry.Name()), data)
+		reloaded, err := synthesizer.SynthesizeAuthFile(&synthesizer.SynthesisContext{AuthDir: authDir}, filepath.Join(authDir, entry.Name()), data)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(reloaded) != 1 || reloaded[0].ID != entry.Name() || reloaded[0].Attributes["sunapi_group"] != "team" || reloaded[0].Attributes["weight"] != "2" {
 			t.Fatal("hot reload lost the Codex account ID, group or weight")
 		}

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	sdkaccess "github.com/router-for-me/CLIProxyAPI/v7/sdk/access"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 )
 
 func TestSQLiteAPIKeyAccessProviderAuthenticatesFromSQLite(t *testing.T) {

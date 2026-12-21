@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	codexauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
+	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 )
 
 func codexChannelAuthID(channelID int64, credential *codexauth.CodexTokenStorage, index int) string {

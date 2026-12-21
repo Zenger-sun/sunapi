@@ -10,8 +10,9 @@ import (
 	"strings"
 	"time"
 
-	sdkAuth "github.com/router-for-me/CLIProxyAPI/v7/sdk/auth"
-	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
+	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -28,7 +29,7 @@ func (h *Host) RegisterCommandLineFlags(ctx context.Context, flagSet *flag.FlagS
 		return
 	}
 
-	for _, record := range h.Snapshot().records {
+	for _, record := range h.activeRecords() {
 		plugin := record.plugin.Capabilities.CommandLinePlugin
 		if plugin == nil || h.isPluginFused(record.id) {
 			continue
@@ -45,7 +46,7 @@ func (h *Host) RegisterCommandLineFlags(ctx context.Context, flagSet *flag.FlagS
 }
 
 func (h *Host) callCommandLineRegistrar(ctx context.Context, record capabilityRecord, plugin pluginapi.CommandLinePlugin) (resp pluginapi.CommandLineRegistrationResponse, err error) {
-	if h == nil || plugin == nil || h.isPluginFused(record.id) {
+	if h == nil || plugin == nil || h.isPluginFused(record.id) || !h.recordCurrent(record) {
 		return pluginapi.CommandLineRegistrationResponse{}, nil
 	}
 	defer func() {
@@ -247,7 +248,7 @@ func (h *Host) ExecuteCommandLine(ctx context.Context, program string, args []st
 
 	exitCode := 0
 	handled := false
-	for _, record := range h.Snapshot().records {
+	for _, record := range h.activeRecords() {
 		plugin := record.plugin.Capabilities.CommandLinePlugin
 		if plugin == nil || h.isPluginFused(record.id) {
 			continue
@@ -349,7 +350,7 @@ func cloneCommandLineFlagValues(in map[string]pluginapi.CommandLineFlagValue) ma
 }
 
 func (h *Host) callCommandLineExecutor(ctx context.Context, record capabilityRecord, plugin pluginapi.CommandLinePlugin, req pluginapi.CommandLineExecutionRequest) (resp pluginapi.CommandLineExecutionResponse, err error) {
-	if h == nil || plugin == nil || h.isPluginFused(record.id) {
+	if h == nil || plugin == nil || h.isPluginFused(record.id) || !h.recordCurrent(record) {
 		return pluginapi.CommandLineExecutionResponse{}, nil
 	}
 	defer func() {
@@ -382,6 +383,7 @@ func (h *Host) persistCommandLineAuths(ctx context.Context, auths []pluginapi.Au
 		if record == nil {
 			return savedPaths, fmt.Errorf("pluginhost: command-line auth %d is invalid", index+1)
 		}
+		coreauth.NormalizePluginPersistFileName(summary.AuthDir, record)
 		savedPath, errSave := store.Save(ctx, record)
 		if errSave != nil {
 			return savedPaths, fmt.Errorf("pluginhost: save command-line auth %s: %w", record.ID, errSave)
