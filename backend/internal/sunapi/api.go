@@ -521,7 +521,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter, mana
 		}
 		models, err := fetchSavedChannelModels(c.Request.Context(), manager, channel)
 		if err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failModelDiscovery(c, err)
 			return
 		}
 		ok(c, models)
@@ -546,7 +546,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter, mana
 			APIKey:  apiKey,
 		})
 		if err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failModelDiscovery(c, err)
 			return
 		}
 		ok(c, models)
@@ -1714,6 +1714,28 @@ func handleChannelPatch(c *gin.Context, store *Store, writer *ConfigWriter) {
 		return
 	}
 	ok(c, channel)
+}
+
+func failModelDiscovery(c *gin.Context, err error) {
+	var catalog *codexCatalogError
+	if !errors.As(err, &catalog) {
+		fail(c, http.StatusBadRequest, err)
+		return
+	}
+	result := gin.H{
+		"success": false, "message": catalog.Error(), "data": nil,
+		"error_code": "codex_catalog_filtered", "total": catalog.total,
+		"hidden": catalog.hidden, "invalid": catalog.invalid,
+	}
+	// Only offer the bundled picker as a separate reference for an empty
+	// response. Never substitute it for upstream data or for an auth failure.
+	if catalog.total == 0 {
+		result["error_code"] = "codex_catalog_empty"
+		if models, localErr := decodeCodexCatalog(bytes.NewReader(registry.GetCodexClientModelsJSON())); localErr == nil {
+			result["local_models"] = models
+		}
+	}
+	c.JSON(http.StatusBadRequest, result)
 }
 
 func fetchSavedChannelModels(ctx context.Context, manager *coreauth.Manager, channel Channel) ([]string, error) {

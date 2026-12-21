@@ -72,6 +72,15 @@ type FetchModelsDialogProps = {
   channelType?: number
 }
 
+type DiscoveryError = {
+  message?: string
+  error_code?: string
+  total?: number
+  hidden?: number
+  invalid?: number
+  local_models?: string[]
+}
+
 export function FetchModelsDialog(props: FetchModelsDialogProps) {
   return props.open ? <OpenFetchModelsDialog {...props} /> : null
 }
@@ -101,6 +110,7 @@ function OpenFetchModelsDialog({
   const queryClient = useQueryClient()
   const [isSaving, setIsSaving] = useState(false)
   const [searchKeyword, setSearchKeyword] = useState('')
+  const [showLocal, setShowLocal] = useState(false)
 
   // Parse existing models
   const existingModels = useMemo(
@@ -114,7 +124,7 @@ function OpenFetchModelsDialog({
   const dialogId = useId()
   const channelId = activeChannel?.id
   const {
-    data: fetchedModels = [],
+    data: upstreamModels = [],
     isFetching,
     error,
     refetch,
@@ -127,9 +137,22 @@ function OpenFetchModelsDialog({
     refetchOnReconnect: false,
     queryFn: customFetcher ?? (() => loadChannelModels(channelId)),
   })
-  const errorMessage = isAxiosError<{ message?: string }>(error)
-    ? error.response?.data?.message || error.message
-    : error?.message
+  const failure = isAxiosError<DiscoveryError>(error)
+    ? error.response?.data
+    : undefined
+  const emptyCatalog = isCodex && failure?.error_code === 'codex_catalog_empty'
+  const localModels = emptyCatalog ? failure.local_models : undefined
+  const usingLocal = showLocal && Boolean(localModels?.length)
+  const fetchedModels = usingLocal && localModels ? localModels : upstreamModels
+  let errorMessage = failure?.message || error?.message
+  if (emptyCatalog) {
+    errorMessage = t('Codex returned an empty model catalog for this account.')
+  } else if (isCodex && failure?.error_code === 'codex_catalog_filtered') {
+    errorMessage = t(
+      'Codex returned {{total}} entries. {{hidden}} were not listed and {{invalid}} lacked a valid model ID.',
+      { total: failure.total, hidden: failure.hidden, invalid: failure.invalid }
+    )
+  }
 
   // Categorize models with redirect models
   const modelCategories = useMemo(
@@ -397,7 +420,7 @@ function OpenFetchModelsDialog({
           <div className='flex items-center justify-center py-12'>
             <Loader2 className='text-muted-foreground h-8 w-8 animate-spin' />
           </div>
-        ) : error ||
+        ) : (error && !usingLocal) ||
           (fetchedModels.length === 0 && removedModels.length === 0) ? (
           <div className='text-muted-foreground py-8 text-center'>
             <p>
@@ -406,13 +429,16 @@ function OpenFetchModelsDialog({
                   ? t('Failed to fetch models')
                   : t('No models fetched yet.'))}
             </p>
-            <Button
-              className='mt-4'
-              onClick={() => void refetch()}
-              disabled={isFetching}
-            >
-              {t('Fetch Models')}
-            </Button>
+            <div className='mt-4 flex flex-wrap justify-center gap-2'>
+              <Button onClick={() => void refetch()} disabled={isFetching}>
+                {t('Fetch Models')}
+              </Button>
+              {!!localModels?.length && (
+                <Button variant='outline' onClick={() => setShowLocal(true)}>
+                  {t('View built-in CPA models')}
+                </Button>
+              )}
+            </div>
           </div>
         ) : (
           <>
@@ -420,9 +446,13 @@ function OpenFetchModelsDialog({
               {isCodex && (
                 <div className='flex flex-wrap items-center justify-between gap-2'>
                   <p className='text-muted-foreground max-w-sm text-xs'>
-                    {t(
-                      'Model discovery and testing use the first Codex account in this channel.'
-                    )}
+                    {usingLocal
+                      ? t(
+                          'The account catalog was empty. These built-in CPA models are unverified. Save and test a model to check access.'
+                        )
+                      : t(
+                          'Model discovery and testing use the first Codex account in this channel.'
+                        )}
                   </p>
                   <Button
                     type='button'
@@ -431,7 +461,9 @@ function OpenFetchModelsDialog({
                     disabled={!fetchedModels.length || isSaving}
                     onClick={() => setSelectedModels(fetchedModels)}
                   >
-                    {t('Replace selection with fetched models')}
+                    {usingLocal
+                      ? t('Replace selection with built-in models')
+                      : t('Replace selection with fetched models')}
                   </Button>
                 </div>
               )}
@@ -473,9 +505,13 @@ function OpenFetchModelsDialog({
                   </TabsTrigger>
                   {removedModels.length > 0 && (
                     <TabsTrigger value='removed'>
-                      {t('Removed Models ({{count}})', {
-                        count: removedModels.length,
-                      })}
+                      {usingLocal
+                        ? t('Other selected models ({{count}})', {
+                            count: removedModels.length,
+                          })
+                        : t('Removed Models ({{count}})', {
+                            count: removedModels.length,
+                          })}
                     </TabsTrigger>
                   )}
                 </TabsList>
@@ -505,12 +541,17 @@ function OpenFetchModelsDialog({
                     value='removed'
                     className='max-h-96 space-y-2 overflow-y-auto'
                   >
-                    <p className='text-muted-foreground text-xs'>
-                      {t(
-                        'These models are still in your selection but were not returned by the upstream listing. Entries that are only model_mapping source aliases are omitted. Toggle to adjust before saving.'
-                      )}
-                    </p>
-                    {renderModelCategory(t('Removed'), removedModels)}
+                    {!usingLocal && (
+                      <p className='text-muted-foreground text-xs'>
+                        {t(
+                          'These models are still in your selection but were not returned by the upstream listing. Entries that are only model_mapping source aliases are omitted. Toggle to adjust before saving.'
+                        )}
+                      </p>
+                    )}
+                    {renderModelCategory(
+                      usingLocal ? t('Selected') : t('Removed'),
+                      removedModels
+                    )}
                   </TabsContent>
                 )}
               </Tabs>

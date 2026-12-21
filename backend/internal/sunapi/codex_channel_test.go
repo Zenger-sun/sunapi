@@ -142,9 +142,10 @@ func TestFetchCodexAccountModels(t *testing.T) {
 		_, _ = io.WriteString(w, `{"models":[
 			{"slug":"model-a","visibility":"list","available_in_plans":["free"]},
 			{"slug":"internal","visibility":"hide"},
-			{"slug":"disabled","supported_in_api":false},
+			{"slug":"chatgpt-only","visibility":"list","supported_in_api":false},
 			{"slug":"other-plan","available_in_plans":["plus"]},
-			{"slug":"model-a"},{"slug":"model-b","display_name":"Display B"}
+			{"slug":"model-a"},{"slug":"model-b","id":"ignored","display_name":"Display B"},
+			{"id":"model-c","visibility":" LIST "},{"slug":"bad,id"},{"slug":"review","visibility":"none"}
 		]}`)
 	}))
 	defer server.Close()
@@ -152,7 +153,7 @@ func TestFetchCodexAccountModels(t *testing.T) {
 	creds, _ := json.Marshal([]map[string]string{{"account_id": "acct", "access_token": "live", "id_token": idToken, "refresh_token": "never-send"}})
 	payload := ChannelMetadataPayload{Type: codexChannelType, BaseURL: server.URL + "/codex", APIKey: string(creds)}
 	models, err := fetchChannelModels(t.Context(), payload)
-	if err != nil || !slices.Equal(models, []string{"model-a", "model-b"}) {
+	if err != nil || !slices.Equal(models, []string{"model-a", "chatgpt-only", "other-plan", "model-b", "model-c"}) {
 		t.Fatalf("model catalog = %v, err = %v", models, err)
 	}
 	if meta := syncChannelMetadata(t.Context(), payload); meta.Source != "upstream" || !slices.Equal(meta.Models, models) {
@@ -179,5 +180,68 @@ func TestFetchCodexAccountModels(t *testing.T) {
 	payload.APIKey = "bad input"
 	if meta := syncChannelMetadata(t.Context(), payload); meta.Source != "unavailable" || len(meta.Models) > 0 {
 		t.Fatalf("unexpected presets: %+v", meta)
+	}
+}
+
+func TestCodexModelDiscoveryResponses(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/chatgpt/models":
+			_, _ = io.WriteString(w, `{"models":[{"slug":"account-model","visibility":"list","supported_in_api":false,"available_in_plans":["business"]}]}`)
+		case "/empty/models":
+			_, _ = io.WriteString(w, `{"models":[]}`)
+		case "/filtered/models":
+			_, _ = io.WriteString(w, `{"models":[{"slug":"private","visibility":"hide"},{"display_name":"private"},{"slug":"bad,id"}]}`)
+		case "/invalid/models":
+			_, _ = io.WriteString(w, `{"models":null}`)
+		case "/unauthorized/models":
+			http.Error(w, "private", http.StatusUnauthorized)
+		default:
+			http.Error(w, "private", http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	store, err := OpenStore(filepath.Join(t.TempDir(), "sunapi.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	engine := gin.New()
+	RegisterRoutes(engine, store, nil, nil)
+	setup := performJSON(engine, http.MethodPost, "/api/auth/setup", adminCredentialsPayload{Username: "admin", Password: "password12345"}, "")
+	if setup.Code != http.StatusOK {
+		t.Fatalf("setup status %d", setup.Code)
+	}
+	cookie := setup.Result().Cookies()[0].String()
+	fetch := func(path string, wantStatus int) gjson.Result {
+		t.Helper()
+		resp := performJSON(engine, http.MethodPost, "/api/channel/fetch_models", gin.H{
+			"type": codexChannelType, "base_url": server.URL + "/" + path,
+			"key": `{"type":"codex","account_id":"acct","access_token":"private"}`,
+		}, cookie)
+		result := gjson.ParseBytes(resp.Body.Bytes())
+		if resp.Code != wantStatus || result.Get("success").Bool() != (wantStatus == http.StatusOK) || strings.Contains(result.Raw, "private") {
+			t.Fatalf("%s: unexpected response %d %s", path, resp.Code, result.Raw)
+		}
+		return result
+	}
+	if got := fetch("chatgpt", http.StatusOK); got.Get("data").Raw != `["account-model"]` || got.Get("local_models").Exists() {
+		t.Fatalf("ChatGPT-only model was filtered: %s", got.Raw)
+	}
+	empty := fetch("empty", http.StatusBadRequest)
+	if empty.Get("error_code").String() != "codex_catalog_empty" || empty.Get("data").Type != gjson.Null ||
+		len(empty.Get("local_models").Array()) == 0 || strings.Contains(empty.Raw, "codex-auto-review") {
+		t.Fatalf("unexpected empty catalog response: %s", empty.Raw)
+	}
+	filtered := fetch("filtered", http.StatusBadRequest)
+	if filtered.Get("error_code").String() != "codex_catalog_filtered" || filtered.Get("total").Int() != 3 ||
+		filtered.Get("hidden").Int() != 1 || filtered.Get("invalid").Int() != 2 || filtered.Get("local_models").Exists() {
+		t.Fatalf("unexpected filtered catalog response: %s", filtered.Raw)
+	}
+	for path, want := range map[string]string{"unauthorized": "401", "forbidden": "403", "invalid": "invalid Codex model catalog"} {
+		got := fetch(path, http.StatusBadRequest)
+		if !strings.Contains(got.Get("message").String(), want) || got.Get("local_models").Exists() {
+			t.Fatalf("%s should preserve the failure: %s", path, got.Raw)
+		}
 	}
 }

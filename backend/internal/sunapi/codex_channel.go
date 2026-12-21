@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	codexauth "github.com/router-for-me/CLIProxyAPI/v7/internal/auth/codex"
@@ -95,13 +94,12 @@ func isCodexCatalogError(raw string) bool {
 func fetchRuntimeCodexModels(ctx context.Context, auth *coreauth.Auth) ([]string, error) {
 	accessToken, _ := auth.Metadata["access_token"].(string)
 	accountID, _ := auth.Metadata["account_id"].(string)
-	idToken, _ := auth.Metadata["id_token"].(string)
 	baseURL := strings.TrimRight(strings.TrimSpace(auth.Attributes["base_url"]), "/")
 	if baseURL == "" {
 		baseURL = defaultBaseURLForType(codexChannelType)
 	}
 	return fetchCodexCatalog(ctx, baseURL, &codexauth.CodexTokenStorage{
-		AccessToken: accessToken, AccountID: accountID, IDToken: idToken,
+		AccessToken: accessToken, AccountID: accountID,
 	})
 }
 
@@ -146,40 +144,57 @@ func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.C
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("Codex model catalog returned %s", resp.Status)
 	}
+	return decodeCodexCatalog(resp.Body)
+}
+
+type codexCatalogError struct {
+	total, hidden, invalid int
+}
+
+func (e *codexCatalogError) Error() string {
+	if e.total == 0 {
+		return "Codex returned an empty model catalog for this account."
+	}
+	return fmt.Sprintf("No selectable Codex models. Received %d entries, %d not listed, %d without a valid model ID.", e.total, e.hidden, e.invalid)
+}
+
+func decodeCodexCatalog(body io.Reader) ([]string, error) {
 	var catalog struct {
 		Models []struct {
-			Slug           string   `json:"slug"`
-			Visibility     string   `json:"visibility"`
-			Plans          []string `json:"available_in_plans"`
-			SupportedInAPI *bool    `json:"supported_in_api"`
+			Slug       string `json:"slug"`
+			ID         string `json:"id"`
+			Visibility string `json:"visibility"`
 		} `json:"models"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&catalog); err != nil || catalog.Models == nil {
+	if err := json.NewDecoder(io.LimitReader(body, 8<<20)).Decode(&catalog); err != nil || catalog.Models == nil {
 		return nil, errors.New("invalid Codex model catalog")
 	}
-	// Plan metadata is a display hint. The upstream always enforces access.
-	plan := ""
-	if claims, err := codexauth.ParseJWTToken(account.IDToken); err == nil && claims != nil {
-		plan = strings.ToLower(strings.TrimSpace(claims.CodexAuthInfo.ChatgptPlanType))
-	}
+	// Match the Codex ChatGPT picker. supported_in_api applies to API keys.
+	// A cached ID token's plan is not authoritative for the live catalog.
+	stats := &codexCatalogError{total: len(catalog.Models)}
 	models := make([]string, 0, len(catalog.Models))
+	seen := make(map[string]bool, len(catalog.Models))
 	for _, model := range catalog.Models {
+		visibility := strings.TrimSpace(model.Visibility)
+		if visibility != "" && !strings.EqualFold(visibility, "list") {
+			stats.hidden++
+			continue
+		}
 		slug := strings.TrimSpace(model.Slug)
-		if slug == "" || strings.ContainsAny(slug, ",\r\n\t") || (model.Visibility != "" && model.Visibility != "list") {
+		if slug == "" {
+			slug = strings.TrimSpace(model.ID)
+		}
+		if slug == "" || strings.ContainsAny(slug, ", \r\n\t") {
+			stats.invalid++
 			continue
 		}
-		if model.SupportedInAPI != nil && !*model.SupportedInAPI {
-			continue
-		}
-		if plan != "" && len(model.Plans) > 0 && !slices.Contains(model.Plans, plan) {
-			continue
-		}
-		if !slices.Contains(models, slug) {
+		if !seen[slug] {
+			seen[slug] = true
 			models = append(models, slug)
 		}
 	}
 	if len(models) == 0 {
-		return nil, errors.New("Codex returned no selectable models for this account")
+		return nil, stats
 	}
 	return models, nil
 }
