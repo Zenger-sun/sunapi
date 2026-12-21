@@ -393,11 +393,6 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		s.registerExecutor(executor.NewGoogleUltraExecutor(cfg))
 	case "vertex":
 		s.registerExecutor(executor.NewGeminiVertexExecutor(cfg))
-	case "aistudio":
-		if s.wsGateway != nil {
-			s.registerExecutor(executor.NewAIStudioExecutor(cfg, a.ID, s.wsGateway))
-		}
-		return
 	case "antigravity":
 		s.registerExecutor(executor.NewAntigravityExecutor(cfg))
 	case "claude":

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useMemo, useState } from 'react'
+import { isAxiosError } from 'axios'
 import {
   Check,
   Copy,
@@ -47,7 +48,9 @@ import {
   completeCodexOAuth,
   importCodexRefreshToken,
   startCodexOAuth,
+  type CodexOAuthTarget,
 } from '../../api'
+import type { CodexOAuthCredentialData } from '../../types'
 
 type CodexOAuthDialogProps = {
   open: boolean
@@ -56,6 +59,11 @@ type CodexOAuthDialogProps = {
   proxy?: string
   batchMode?: boolean
   singleAccountOnly?: boolean
+  recovery?: {
+    target: CodexOAuthTarget
+    label: string
+    onPreview: (data: CodexOAuthCredentialData) => void
+  }
 }
 
 type AuthorizationMethod =
@@ -68,6 +76,7 @@ type CodexCredential = {
   access_token?: string
   refresh_token?: string
   account_id?: string
+  plan_type?: string
   chatgpt_account_id?: string
   chatgpt_user_id?: string
   client_id?: string
@@ -218,6 +227,7 @@ function normalizeCodexCredentialSource(source: CodexCredential): string {
     access_token: accessToken,
     refresh_token: refreshToken,
     account_id: accountId,
+    plan_type: getStringField(source.plan_type),
     id_token: idToken,
     email: getStringField(source.email) || getEmailFromAccessToken(accessToken),
     type: getStringField(source.type) || 'codex',
@@ -282,6 +292,7 @@ export function CodexOAuthDialog({
   proxy = '',
   batchMode = false,
   singleAccountOnly = false,
+  recovery,
 }: CodexOAuthDialogProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
@@ -317,9 +328,14 @@ export function CodexOAuthDialog({
   )
 
   const handleStart = async () => {
-    setState((prev) => ({ ...prev, isStarting: true }))
+    setState((prev) => ({
+      ...prev,
+      isStarting: true,
+      callbackUrl: '',
+      authorizeUrl: '',
+    }))
     try {
-      const res = await startCodexOAuth()
+      const res = await startCodexOAuth(recovery?.target)
       if (!res.success) {
         throw new Error(res.message || 'Failed to start OAuth')
       }
@@ -351,11 +367,23 @@ export function CodexOAuthDialog({
     if (!state.callbackUrl.trim()) return
     setState((prev) => ({ ...prev, isCompleting: true }))
     try {
-      const res = await completeCodexOAuth(state.callbackUrl.trim(), proxy)
+      const res = await completeCodexOAuth(
+        state.callbackUrl.trim(),
+        proxy,
+        recovery?.target
+      )
       if (!res.success) {
         throw new Error(res.message || 'OAuth failed')
       }
 
+      if (recovery) {
+        if (!res.data?.ticket || !res.data.account_id) {
+          throw new Error('OAuth failed')
+        }
+        recovery.onPreview(res.data)
+        onOpenChange(false)
+        return
+      }
       const rawKey = res.data?.key || ''
       if (!rawKey) {
         throw new Error('Missing key in response')
@@ -365,7 +393,14 @@ export function CodexOAuthDialog({
       toast.success(t('Credential generated'))
       onOpenChange(false)
     } catch (error) {
-      toast.error(error instanceof Error ? t(error.message) : t('OAuth failed'))
+      const reason = isAxiosError(error) ? error.response?.data?.message : ''
+      toast.error(
+        reason
+          ? t(reason)
+          : error instanceof Error
+            ? t(error.message)
+            : t('OAuth failed')
+      )
     } finally {
       setState((prev) => ({ ...prev, isCompleting: false }))
     }
@@ -433,12 +468,26 @@ export function CodexOAuthDialog({
   const showImportPanel = method !== 'manual'
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!state.isStarting && !state.isCompleting && !state.isImporting)
+          onOpenChange(next)
+      }}
+    >
       <DialogContent className='max-h-[calc(100dvh-2rem)] overflow-hidden sm:max-w-2xl'>
         <DialogHeader>
-          <DialogTitle>{t('OpenAI Account Authorization')}</DialogTitle>
+          <DialogTitle>
+            {recovery
+              ? t('Reauthorize with Codex OAuth')
+              : t('OpenAI Account Authorization')}
+          </DialogTitle>
           <DialogDescription>
-            {t('Generate Codex OAuth credentials for the account pool. For Team accounts, invite members in official ChatGPT Team settings first, then have each member authorize here and assign all accounts to the same group.')}
+            {recovery
+              ? recovery.label
+              : t(
+                  'Generate Codex OAuth credentials for the account pool. For Team accounts, invite members in official ChatGPT Team settings first, then have each member authorize here and assign all accounts to the same group.'
+                )}
           </DialogDescription>
         </DialogHeader>
 
@@ -491,13 +540,19 @@ export function CodexOAuthDialog({
               <Alert>
                 <AlertDescription>
                   {t(
-                    '1) Open the authorization page and complete login. 2) Your browser may redirect to localhost. 3) Copy the full URL from the address bar and paste it below. 4) Generate the credential.'
+                    'For Business, choose the Business workspace on the official sign-in page if prompted.'
+                  )}{' '}
+                  {t(
+                    'After login, paste the full localhost callback URL below, even if the page fails to open.'
                   )}
                 </AlertDescription>
               </Alert>
 
               <div className='flex flex-wrap gap-2'>
-                <Button onClick={handleStart} disabled={state.isStarting}>
+                <Button
+                  onClick={handleStart}
+                  disabled={state.isStarting || state.isCompleting}
+                >
                   {state.isStarting ? (
                     <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                   ) : (
@@ -543,9 +598,13 @@ export function CodexOAuthDialog({
                   spellCheck={false}
                 />
                 <div className='text-muted-foreground text-xs'>
-                  {t(
-                    'Tip: The generated key is a JSON credential including access_token / refresh_token / account_id.'
-                  )}
+                  {recovery
+                    ? t(
+                        'Review the workspace before saving. Nothing changes until you confirm.'
+                      )
+                    : t(
+                        'Tip: The generated key is a JSON credential including access_token / refresh_token / account_id.'
+                      )}
                 </div>
               </div>
             </div>
@@ -584,18 +643,25 @@ export function CodexOAuthDialog({
             type='button'
             variant='outline'
             onClick={() => onOpenChange(false)}
-            disabled={state.isStarting || state.isCompleting}
+            disabled={
+              state.isStarting || state.isCompleting || state.isImporting
+            }
           >
             {t('Cancel')}
           </Button>
           {method === 'manual' ? (
-            <Button onClick={handleComplete} disabled={!canComplete}>
+            <Button
+              onClick={handleComplete}
+              disabled={!canComplete || state.isStarting}
+            >
               {state.isCompleting && (
                 <Loader2 className='mr-2 h-4 w-4 animate-spin' />
               )}
               {state.isCompleting
                 ? t('Generating...')
-                : t('Generate credential')}
+                : recovery
+                  ? t('Review workspace')
+                  : t('Generate credential')}
             </Button>
           ) : (
             <Button

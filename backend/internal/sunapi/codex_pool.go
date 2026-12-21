@@ -22,6 +22,7 @@ type poolRequest struct {
 	Action    string `json:"action"`
 	Index     *int   `json:"key_index"`
 	Ref       string `json:"account_ref"`
+	Ticket    string `json:"ticket"`
 	Key       string `json:"key"`
 	Model     string `json:"model"`
 	Page      int    `json:"page"`
@@ -127,28 +128,28 @@ func handlePool(c *gin.Context, store *Store, writer *ConfigWriter, manager *cor
 	}
 	var result any
 	switch req.Action {
-	case "test_key", "sync_models":
+	case "test_key":
 		auth, err := runtimeMember(manager, ch, entry)
 		if err != nil {
 			fail(c, 400, err)
 			return
 		}
-		if req.Action == "test_key" {
-			model := strings.TrimSpace(req.Model)
-			if !slices.Contains(memberModels(ch, entry), model) {
-				fail(c, 400, errCodexModelUnavailable)
-				return
-			}
-			if err := testCodexMember(ctx, manager, auth, model); err != nil {
-				fail(c, 502, err)
-				return
-			}
-			ok(c, gin.H{"model": model})
+		model := strings.TrimSpace(req.Model)
+		if !slices.Contains(memberModels(ch, entry), model) {
+			fail(c, 400, errCodexModelUnavailable)
 			return
 		}
-		models, err := fetchRuntimeCodexModels(ctx, auth)
+		if err := testCodexMember(ctx, manager, auth, model); err != nil {
+			fail(c, 502, err)
+			return
+		}
+		ok(c, gin.H{"model": model})
+		return
+	case "sync_models":
+		info := catalogInfo{Position: index + 1}
+		models, err := fetchRuntimeCodexModels(ctx, manager, ch, entry, &info)
 		if err != nil {
-			failModelDiscovery(c, err)
+			writeModelDiscovery(c, modelDiscovery{Accounts: []catalogInfo{info}}, err)
 			return
 		}
 		entry.Models = models
@@ -189,25 +190,39 @@ func handlePool(c *gin.Context, store *Store, writer *ConfigWriter, manager *cor
 		entry.Disabled = req.Action == "disable_key"
 	case "delete_key":
 		entries = slices.Delete(entries, index, index+1)
-	case "add_key", "reauthorize_key":
-		incoming, err := parseCodexCredentialEntries(req.Key)
-		if err != nil || len(incoming) != 1 {
-			fail(c, 400, errors.New("authorize exactly one Codex account"))
-			return
-		}
-		next := incoming[0]
-		if entry != nil {
-			if next.AccountID != entry.AccountID || (entry.Email != "" && !strings.EqualFold(entry.Email, next.Email)) {
-				fail(c, 400, errors.New("reauthorize the same account and workspace, or add a new member"))
+	case "add_key", "reauthorize_key", "add_workspace":
+		var next *codexEntry
+		if req.Ticket != "" || req.Action == "add_workspace" {
+			attempt, found := takeCodexOAuthAttempt(store, req.Ticket, time.Now())
+			if !found || attempt.Pending == nil || entry == nil || attempt.Target.ChannelID != ch.ID || attempt.Target.Ref != entry.Ref {
+				fail(c, 400, errors.New("Codex authorization state is invalid or expired. Start authorization again."))
 				return
 			}
+			next = &codexEntry{CodexTokenStorage: *attempt.Pending}
+		} else {
+			incoming, err := parseCodexCredentialEntries(req.Key)
+			if err != nil || len(incoming) != 1 {
+				fail(c, 400, errors.New("authorize exactly one Codex account"))
+				return
+			}
+			next = incoming[0]
+		}
+		if entry != nil {
+			sameWorkspace := next.AccountID == entry.AccountID
+			if !strings.EqualFold(entry.Email, next.Email) || entry.Email == "" || sameWorkspace != (req.Action == "reauthorize_key") {
+				fail(c, 400, errors.New("Check the account and workspace or add a new account."))
+				return
+			}
+		}
+		if req.Action == "reauthorize_key" {
+			// Preserve the member reference, enabled state and model restrictions.
 			entry.CodexTokenStorage = next.CodexTokenStorage
-			entry.Models = nil
 		} else {
 			if err := appendMember(&entries, next); err != nil {
 				fail(c, 409, err)
 				return
 			}
+			entries[len(entries)-1].Disabled = req.Action == "add_workspace"
 		}
 	default:
 		fail(c, 400, errors.New("unsupported account operation"))
@@ -265,7 +280,10 @@ func poolStatus(channel Channel, entries []*codexEntry, req poolRequest) gin.H {
 		if label == "" {
 			label = e.AccountID
 		}
+		var info catalogInfo
+		info.describe(&e.CodexTokenStorage)
 		keys = append(keys, gin.H{
+			"plan":  info.Plan,
 			"index": i, "status": status, "key_preview": label,
 			"account_id": e.AccountID, "account_ref": e.Ref, "email": e.Email,
 			"models": e.Models, "active_models": memberModels(channel, e),

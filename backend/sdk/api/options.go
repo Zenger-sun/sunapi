@@ -5,8 +5,6 @@
 package api
 
 import (
-	"time"
-
 	"github.com/gin-gonic/gin"
 	internalapi "github.com/router-for-me/CLIProxyAPI/v8/internal/api"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
@@ -16,9 +14,6 @@ import (
 
 // ServerOption customises HTTP server construction.
 type ServerOption = internalapi.ServerOption
-
-// WithCoreRoutesOnly registers the core API without standalone CLI integrations.
-func WithCoreRoutesOnly() ServerOption { return internalapi.WithCoreRoutesOnly() }
 
 // WithMiddleware appends additional Gin middleware during server construction.
 func WithMiddleware(mw ...gin.HandlerFunc) ServerOption { return internalapi.WithMiddleware(mw...) }
@@ -31,16 +26,6 @@ func WithEngineConfigurator(fn func(*gin.Engine)) ServerOption {
 // WithRouterConfigurator appends a callback after default routes are registered.
 func WithRouterConfigurator(fn func(*gin.Engine, *handlers.BaseAPIHandler, *config.Config)) ServerOption {
 	return internalapi.WithRouterConfigurator(fn)
-}
-
-// WithLocalManagementPassword stores a runtime-only management password accepted for localhost requests.
-func WithLocalManagementPassword(password string) ServerOption {
-	return internalapi.WithLocalManagementPassword(password)
-}
-
-// WithKeepAliveEndpoint enables a keep-alive endpoint with the provided timeout and callback.
-func WithKeepAliveEndpoint(timeout time.Duration, onTimeout func()) ServerOption {
-	return internalapi.WithKeepAliveEndpoint(timeout, onTimeout)
 }
 
 // WithRequestLoggerFactory customises request logger creation.

@@ -61,9 +61,6 @@ func (w *ConfigWriter) build(settings Settings, channels []Channel) *config.Conf
 	cfg.CodexHeaderDefaults.UserAgent = codexChannelUserAgent
 	cfg.Routing.Strategy = "weighted-round-robin"
 	cfg.Plugins.Enabled = false
-	cfg.RemoteManagement.AllowRemote = false
-	cfg.RemoteManagement.DisableControlPanel = true
-	cfg.RemoteManagement.PanelGitHubRepository = config.DefaultPanelGitHubRepository
 	for _, channel := range channels {
 		if channel.Type == codexChannelType {
 			continue

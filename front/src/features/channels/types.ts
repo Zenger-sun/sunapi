@@ -156,7 +156,20 @@ export interface ChannelBalanceResponse {
   currency?: string
 }
 
+export interface CodexCatalogInfo {
+  position: number
+  status: number
+  total: number
+  selectable: number
+  hidden: number
+  invalid: number
+  plan?: string
+  workspace_suffix?: string
+  workspace_mismatch?: boolean
+}
+
 export interface FetchModelsResponse {
+  catalog?: CodexCatalogInfo[]
   success: boolean
   message?: string
   data?: string[]
@@ -171,6 +184,8 @@ export interface CopyChannelResponse {
 }
 
 export interface CodexOAuthCredentialData {
+  ticket?: string
+  plan?: string
   key?: string
   account_id?: string
   email?: string

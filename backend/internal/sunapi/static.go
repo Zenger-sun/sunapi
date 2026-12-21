@@ -17,9 +17,12 @@ func RegisterFrontend(engine *gin.Engine, content fs.FS) {
 	serveIndex := func(c *gin.Context) {
 		serveFrontendFile(c, content, "index.html")
 	}
+	engine.GET("/", serveIndex)
+	engine.GET("/login", serveIndex)
+	engine.GET("/setup", serveIndex)
 	engine.GET("/index.html", serveIndex)
 
-	for _, route := range []string{"/home", "/dashboard", "/channels", "/groups", "/keys", "/usage-logs", "/settings", "/playground", "/docs"} {
+	for _, route := range []string{"/home", "/agents", "/dashboard", "/channels", "/groups", "/keys", "/usage-logs", "/settings", "/playground", "/docs"} {
 		engine.GET(route, serveIndex)
 		engine.GET(route+"/*path", serveIndex)
 	}

@@ -7,8 +7,7 @@
 2. Run frontend checks.
 3. Run backend tests.
 4. Review `OPEN_SOURCE_COMPLIANCE.md`.
-5. Review `backend/config.example.yaml` before enabling management panel
-   downloads or auto-updates.
+5. Review `LINUX_DEPLOYMENT.md` and the SunAPI deployment configuration.
 
 ## Build
 
@@ -22,10 +21,11 @@ npm run build
 
 Backend:
 
-```powershell
+```bash
+mkdir -p backend/internal/sunstatic/dist
+cp -a front/dist/. backend/internal/sunstatic/dist/
 cd backend
-go test ./...
-go build ./cmd/server
+go build ./cmd/sunapi
 ```
 
 macOS app and DMG:

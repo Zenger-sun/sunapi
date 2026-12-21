@@ -11,7 +11,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/githubauth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/managementasset"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/redisqueue"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -27,9 +26,6 @@ import (
 func (s *Server) applyAccessConfig(oldCfg, newCfg *config.Config) bool {
 	if s == nil || newCfg == nil {
 		return false
-	}
-	if s.tunnelHub != nil {
-		s.tunnelHub.UpdateAllowedAPIKeys(newCfg.APIKeys)
 	}
 	if s.accessManager == nil {
 		return false
@@ -144,67 +140,12 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 		util.SetLogLevel(cfg)
 	}
 
-	prevSecretEmpty := true
-	if oldCfg != nil {
-		prevSecretEmpty = oldCfg.RemoteManagement.SecretKey == ""
-	}
-	newSecretEmpty := cfg.RemoteManagement.SecretKey == ""
-	if s.coreRoutesOnly {
-		s.managementRoutesEnabled.Store(false)
-	} else if s.envManagementSecret {
-		s.registerManagementRoutes()
-		if s.managementRoutesEnabled.CompareAndSwap(false, true) {
-			log.Info("management routes enabled via MANAGEMENT_PASSWORD")
-		} else {
-			s.managementRoutesEnabled.Store(true)
-		}
-	} else {
-		switch {
-		case prevSecretEmpty && !newSecretEmpty:
-			s.registerManagementRoutes()
-			if s.managementRoutesEnabled.CompareAndSwap(false, true) {
-				log.Info("management routes enabled after secret key update")
-			} else {
-				s.managementRoutesEnabled.Store(true)
-			}
-		case !prevSecretEmpty && newSecretEmpty:
-			if s.managementRoutesEnabled.CompareAndSwap(true, false) {
-				log.Info("management routes disabled after secret key removal")
-			} else {
-				s.managementRoutesEnabled.Store(false)
-			}
-		default:
-			s.managementRoutesEnabled.Store(!newSecretEmpty)
-		}
-	}
-	redisqueue.SetEnabled(s.managementRoutesEnabled.Load() || (cfg != nil && cfg.Home.Enabled))
-
-	exampleAPIKeySafeModeRequired := s.exampleAPIKeySafeModeRequired(cfg)
-	if exampleAPIKeySafeModeRequired {
-		s.exampleAPIKeySafeModeActive.Store(true)
-	}
-	accessConfigApplied := s.applyAccessConfig(oldCfg, cfg)
-	if accessConfigApplied || exampleAPIKeySafeModeRequired {
-		s.exampleAPIKeySafeModeActive.Store(exampleAPIKeySafeModeRequired)
-	}
+	s.applyAccessConfig(oldCfg, cfg)
 	s.cfgMu.Lock()
 	s.cfg = cfg
 	s.cfgMu.Unlock()
-	if s.codexLiveHandler != nil {
-		if errUpdate := s.codexLiveHandler.UpdateConfig(cfg); errUpdate != nil {
-			log.WithError(errUpdate).Error("failed to update Codex Live media relay configuration")
-		}
-	}
-	if s.museCodeHandler != nil {
-		s.museCodeHandler.UpdateConfig(cfg)
-	}
-	s.wsAuthEnabled.Store(cfg.WebsocketAuth)
 	openai.SetResponsesWebsocketCompressionEnabled(cfg.Codex.WebsocketCompressionEnabled())
-	if oldCfg != nil && s.wsAuthChanged != nil && oldCfg.WebsocketAuth != cfg.WebsocketAuth {
-		s.wsAuthChanged(oldCfg.WebsocketAuth, cfg.WebsocketAuth)
-	}
 	githubauth.SetToken(cfg.GitHubToken)
-	managementasset.SetCurrentConfig(cfg)
 	if errContext := ctx.Err(); errContext != nil {
 		return false
 	}
@@ -220,13 +161,6 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 		s.pluginHost.SetModelExecutor(s.handlers)
 		s.pluginHost.SetAuthManager(s.handlers.AuthManager)
 	}
-
-	if s.mgmt != nil {
-		s.mgmt.SetConfig(cfg)
-		s.mgmt.SetAuthManager(s.handlers.AuthManager)
-		s.mgmt.SetPluginHost(s.pluginHost)
-	}
-	s.refreshPluginManagementRoutes()
 
 	// Count client sources from configuration and auth store.
 	authEntries := 0
@@ -270,13 +204,6 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 		openAICompatCount,
 	)
 	return ctx.Err() == nil
-}
-
-func (s *Server) SetWebsocketAuthChangeHandler(fn func(bool, bool)) {
-	if s == nil {
-		return
-	}
-	s.wsAuthChanged = fn
 }
 
 // applyClaudeToolSearchConfig publishes upstream.claude.tool-search to the

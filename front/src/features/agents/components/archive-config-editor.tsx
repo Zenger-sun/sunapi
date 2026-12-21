@@ -72,7 +72,6 @@ export function ArchiveConfigEditor({
       externalConfig: { ...(value.externalConfig ?? {}), [key]: val },
     })
 
-  const selectedType = ARCHIVE_TYPES.find((a) => a.value === value.type)
 
   return (
     <div className='flex flex-col gap-4'>
@@ -121,7 +120,7 @@ export function ArchiveConfigEditor({
             </label>
             <Select
               value={value.namingRule ?? NAMING_RULES[0].value}
-              onValueChange={(v) => update({ namingRule: v })}
+              onValueChange={(v) => v != null && update({ namingRule: v })}
             >
               <SelectTrigger className='h-8 flex-1 text-xs'>
                 <SelectValue />
@@ -144,7 +143,7 @@ export function ArchiveConfigEditor({
             </label>
             <Select
               value={value.retentionPolicy ?? 'keep-30'}
-              onValueChange={(v) => update({ retentionPolicy: v })}
+              onValueChange={(v) => v != null && update({ retentionPolicy: v })}
             >
               <SelectTrigger className='h-8 w-[180px] text-xs'>
                 <SelectValue />

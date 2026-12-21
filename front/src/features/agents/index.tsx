@@ -205,18 +205,18 @@ function AgentCard({
       <div className='flex shrink-0 items-center gap-1'>
         <DropdownMenu>
           <DropdownMenuTrigger
-            asChild
             onClick={(e) => e.stopPropagation()}
-          >
-            <Button
-              size='sm'
-              variant='ghost'
-              className='h-7 w-7 p-0 opacity-0 group-hover:opacity-100'
-              aria-label={t('More')}
-            >
-              <MoreHorizontal className='h-4 w-4' aria-hidden='true' />
-            </Button>
-          </DropdownMenuTrigger>
+            render={
+              <Button
+                size='sm'
+                variant='ghost'
+                className='h-7 w-7 p-0 opacity-0 group-hover:opacity-100'
+                aria-label={t('More')}
+              >
+                <MoreHorizontal className='h-4 w-4' aria-hidden='true' />
+              </Button>
+            }
+          />
           <DropdownMenuContent align='end' className='w-36'>
             <DropdownMenuSeparator />
             <DropdownMenuItem

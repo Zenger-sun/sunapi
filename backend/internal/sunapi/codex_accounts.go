@@ -17,16 +17,26 @@ const codexChannelType = 57
 
 const codexOAuthStateTTL = 10 * time.Minute
 
+type codexOAuthTarget struct {
+	ChannelID int64  `json:"channel_id"`
+	Ref       string `json:"account_ref"`
+}
+
 type codexOAuthAttempt struct {
+	Target  codexOAuthTarget
+	Pending *codexauth.CodexTokenStorage
+	cleanup *time.Timer
 	PKCE    *codexauth.PKCECodes
 	Expires time.Time
 }
 
 type codexOAuthStartPayload struct {
+	codexOAuthTarget
 	Proxy string `json:"proxy"`
 }
 
 type codexOAuthCompletePayload struct {
+	codexOAuthTarget
 	Input string `json:"input"`
 	Proxy string `json:"proxy"`
 }
@@ -54,6 +64,10 @@ func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *Conf
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
+		if payload.ChannelID < 0 || (payload.ChannelID == 0) != (payload.Ref == "") {
+			fail(c, http.StatusBadRequest, errors.New("invalid Codex authorization target"))
+			return
+		}
 		pkce, err := codexauth.GeneratePKCECodes()
 		if err != nil {
 			fail(c, http.StatusInternalServerError, errors.New("could not start Codex authorization"))
@@ -69,20 +83,10 @@ func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *Conf
 			fail(c, http.StatusInternalServerError, errors.New("could not start Codex authorization"))
 			return
 		}
-		store.codexOAuthMu.Lock()
-		now := time.Now()
-		for existing, attempt := range store.codexOAuthStates {
-			if !attempt.Expires.After(now) {
-				delete(store.codexOAuthStates, existing)
-			}
-		}
-		if len(store.codexOAuthStates) >= 200 {
-			store.codexOAuthMu.Unlock()
+		if !store.rememberCodexAttempt(state, codexOAuthAttempt{Target: payload.codexOAuthTarget, PKCE: pkce}) {
 			fail(c, http.StatusTooManyRequests, errors.New("too many active Codex authorization attempts"))
 			return
 		}
-		store.codexOAuthStates[state] = codexOAuthAttempt{PKCE: pkce, Expires: now.Add(codexOAuthStateTTL)}
-		store.codexOAuthMu.Unlock()
 		ok(c, gin.H{"authorize_url": authorizeURL})
 	})
 
@@ -97,7 +101,7 @@ func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *Conf
 			return
 		}
 		attempt, okAttempt := takeCodexOAuthAttempt(store, state, time.Now())
-		if !okAttempt {
+		if !okAttempt || attempt.PKCE == nil || attempt.Target != payload.codexOAuthTarget {
 			fail(c, http.StatusBadRequest, errors.New("Codex authorization state is invalid or expired. Start authorization again."))
 			return
 		}
@@ -109,6 +113,23 @@ func RegisterCodexAccountRoutes(api *gin.RouterGroup, store *Store, writer *Conf
 		bundle, err := codexauth.NewCodexAuthWithProxyURL(nil, proxyURL).ExchangeCodeForTokens(c.Request.Context(), code, attempt.PKCE)
 		if err != nil || bundle == nil || strings.TrimSpace(bundle.TokenData.AccessToken) == "" || strings.TrimSpace(bundle.TokenData.RefreshToken) == "" || strings.TrimSpace(bundle.TokenData.AccountID) == "" {
 			fail(c, http.StatusBadGateway, errors.New("Codex authorization exchange failed"))
+			return
+		}
+		if attempt.Target.ChannelID != 0 {
+			// Keep credentials on the server until the operator confirms the workspace.
+			pending := codexauth.NewCodexAuthWithProxyURL(nil, "").CreateTokenStorage(bundle)
+			var info catalogInfo
+			info.describe(pending)
+			if info.WorkspaceMismatch {
+				fail(c, http.StatusBadRequest, errors.New("Codex workspace mismatch. Sign in again."))
+				return
+			}
+			ticket, err := randomSessionToken(32)
+			if err != nil || !store.rememberCodexAttempt(ticket, codexOAuthAttempt{Target: attempt.Target, Pending: pending}) {
+				fail(c, http.StatusServiceUnavailable, errors.New("could not prepare Codex authorization"))
+				return
+			}
+			ok(c, gin.H{"ticket": ticket, "account_id": pending.AccountID, "email": pending.Email, "plan": info.Plan})
 			return
 		}
 		ok(c, credentialResponseFromBundle(bundle))
@@ -182,12 +203,31 @@ func parseCodexCallback(input string) (string, string, error) {
 	return code, state, nil
 }
 
+func (s *Store) rememberCodexAttempt(id string, attempt codexOAuthAttempt) bool {
+	s.codexOAuthMu.Lock()
+	defer s.codexOAuthMu.Unlock()
+	if len(s.codexOAuthStates) >= 200 {
+		return false
+	}
+	attempt.Expires = time.Now().Add(codexOAuthStateTTL)
+	attempt.cleanup = time.AfterFunc(codexOAuthStateTTL, func() {
+		s.codexOAuthMu.Lock()
+		delete(s.codexOAuthStates, id)
+		s.codexOAuthMu.Unlock()
+	})
+	s.codexOAuthStates[id] = attempt
+	return true
+}
+
 func takeCodexOAuthAttempt(store *Store, state string, now time.Time) (codexOAuthAttempt, bool) {
 	store.codexOAuthMu.Lock()
 	defer store.codexOAuthMu.Unlock()
 	attempt, exists := store.codexOAuthStates[state]
 	delete(store.codexOAuthStates, state)
-	if !exists || !attempt.Expires.After(now) || attempt.PKCE == nil {
+	if attempt.cleanup != nil {
+		attempt.cleanup.Stop()
+	}
+	if !exists || !attempt.Expires.After(now) {
 		return codexOAuthAttempt{}, false
 	}
 	return attempt, true

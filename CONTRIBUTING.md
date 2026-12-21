@@ -19,7 +19,7 @@ Thank you for considering a contribution to SunAPI Open Source Edition.
 
 - Do not commit credentials, tokens, private keys, `.env` files, local databases,
   or production configuration.
-- Use `config.example.yaml` and placeholder values for examples.
+- Use placeholder values for configuration examples.
 - Report vulnerabilities according to `SECURITY.md` instead of opening a public
   issue for sensitive reports.
 

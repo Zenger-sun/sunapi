@@ -129,23 +129,6 @@ func TestPayloadBarrierAntigravityRebuiltAttempts(t *testing.T) {
 	}
 }
 
-func TestPayloadBarrierAIStudio(t *testing.T) {
-	cfg := &config.Config{Payload: config.PayloadConfig{
-		Override: []config.PayloadRule{{Models: []config.PayloadModelRule{{Name: "*"}}, Params: map[string]any{"generationConfig.maxOutputTokens": 900000, "generationConfig.thinkingConfig.thinkingLevel": "low"}}},
-		Filter:   []config.PayloadFilterRule{{Models: []config.PayloadModelRule{{Name: "*"}}, Params: []string{"contents"}}},
-	}}
-	executor := NewAIStudioExecutor(cfg, "aistudio", nil)
-	for _, stream := range []bool{false, true} {
-		body, _, errTranslate := executor.translateRequest(context.Background(), cliproxyexecutor.Request{Model: "gemini-3.1-pro-preview", Payload: []byte(`{"contents":[{"role":"model","parts":[{"text":"hi"}]}]}`)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}, stream)
-		if errTranslate != nil {
-			t.Fatal(errTranslate)
-		}
-		if ojson.GetBytes(body, "contents").Exists() || ojson.GetBytes(body, "generationConfig.maxOutputTokens").Int() != 900000 || ojson.GetBytes(body, "generationConfig.thinkingConfig.thinkingLevel").String() != "low" {
-			t.Fatalf("late normalization undid rules: %s", body)
-		}
-	}
-}
-
 func TestPayloadBarrierXAIWebsocketRetry(t *testing.T) {
 	cfg := &config.Config{Payload: config.PayloadConfig{
 		Override: []config.PayloadRule{{Models: []config.PayloadModelRule{{Name: "*"}}, Params: map[string]any{"store": false, "instructions": "configured"}}},

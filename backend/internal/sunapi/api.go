@@ -520,11 +520,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter, mana
 			return
 		}
 		models, err := fetchSavedChannelModels(c.Request.Context(), manager, channel)
-		if err != nil {
-			failModelDiscovery(c, err)
-			return
-		}
-		ok(c, models)
+		writeModelDiscovery(c, models, err)
 	})
 	api.POST("/channel/fetch_models", func(c *gin.Context) {
 		var payload struct {
@@ -545,11 +541,7 @@ func RegisterRoutes(engine *gin.Engine, store *Store, writer *ConfigWriter, mana
 			BaseURL: payload.BaseURL,
 			APIKey:  apiKey,
 		})
-		if err != nil {
-			failModelDiscovery(c, err)
-			return
-		}
-		ok(c, models)
+		writeModelDiscovery(c, models, err)
 	})
 	api.GET("/channel/models", func(c *gin.Context) {
 		models, err := store.AllModels(c.Request.Context(), false)
@@ -1711,66 +1703,72 @@ func handleChannelPatch(c *gin.Context, store *Store, writer *ConfigWriter) {
 	ok(c, channel)
 }
 
-func failModelDiscovery(c *gin.Context, err error) {
-	var catalog *codexCatalogError
-	if !errors.As(err, &catalog) {
-		fail(c, http.StatusBadRequest, err)
+func writeModelDiscovery(c *gin.Context, result modelDiscovery, err error) {
+	response := gin.H{"success": err == nil, "message": "", "data": result.Models}
+	if len(result.Accounts) > 0 {
+		response["catalog"] = result.Accounts
+	}
+	if err == nil {
+		c.JSON(http.StatusOK, response)
 		return
 	}
-	result := gin.H{
-		"success": false, "message": catalog.Error(), "data": nil,
-		"error_code": "codex_catalog_filtered", "total": catalog.total,
-		"hidden": catalog.hidden, "invalid": catalog.invalid,
-	}
-	// Only offer the bundled picker as a separate reference for an empty
-	// response. Never substitute it for upstream data or for an auth failure.
-	if catalog.total == 0 {
-		result["error_code"] = "codex_catalog_empty"
-		if models, localErr := decodeCodexCatalog(bytes.NewReader(registry.GetCodexClientModelsJSON())); localErr == nil {
-			result["local_models"] = models
+	response["data"], response["message"] = nil, err.Error()
+	switch {
+	case errors.Is(err, errEmptyCodexCatalog) && len(result.Accounts) > 0:
+		last := result.Accounts[len(result.Accounts)-1]
+		response["total"], response["hidden"], response["invalid"] = last.Total, last.Hidden, last.Invalid
+		response["error_code"] = "codex_catalog_filtered"
+		if last.Total == 0 {
+			response["error_code"] = "codex_catalog_empty"
 		}
+	case errors.Is(err, errNoSharedCodexModels):
+		response["error_code"] = "codex_catalog_disjoint"
+	case errors.Is(err, errCatalogRefresh):
+		response["error_code"] = "codex_refresh_failed"
 	}
-	c.JSON(http.StatusBadRequest, result)
+	c.JSON(http.StatusBadRequest, response)
 }
 
-func fetchSavedChannelModels(ctx context.Context, manager *coreauth.Manager, channel Channel) ([]string, error) {
+func fetchSavedChannelModels(ctx context.Context, manager *coreauth.Manager, channel Channel) (modelDiscovery, error) {
 	if channel.Type == codexChannelType {
 		entries, err := channelCodexEntries(channel)
 		if err != nil {
-			return nil, err
+			return modelDiscovery{}, err
 		}
-		return commonCodexCatalog(entries, func(e *codexEntry) ([]string, error) {
-			auth, err := runtimeMember(manager, channel, e)
-			if err != nil {
-				return nil, err
-			}
-			return fetchRuntimeCodexModels(ctx, auth)
+		return commonCodexCatalog(entries, func(e *codexEntry, info *catalogInfo) ([]string, error) {
+			return fetchRuntimeCodexModels(ctx, manager, channel, e, info)
 		})
 	}
 	return fetchChannelModels(ctx, ChannelMetadataPayload{Type: channel.Type, BaseURL: channel.BaseURL, APIKey: channel.APIKey})
 }
 
-func fetchChannelModels(ctx context.Context, payload ChannelMetadataPayload) ([]string, error) {
+func fetchChannelModels(ctx context.Context, payload ChannelMetadataPayload) (modelDiscovery, error) {
 	payload.Type = normalizeChannelType(payload.Type)
 	baseURL := channelBaseURL(payload.Type, payload.BaseURL)
 	if baseURL == "" {
-		return nil, errors.New("base_url is required")
+		return modelDiscovery{}, errors.New("base_url is required")
 	}
 	if payload.Type == codexChannelType {
-		return fetchCodexChannelModels(ctx, baseURL, payload.APIKey)
+		entries, err := parseCodexCredentialEntries(payload.APIKey)
+		if err != nil {
+			return modelDiscovery{}, err
+		}
+		return commonCodexCatalog(entries, func(e *codexEntry, info *catalogInfo) ([]string, error) {
+			return fetchCodexCatalog(ctx, baseURL, &e.CodexTokenStorage, info)
+		})
 	}
 	apiKey := firstAPIKey(payload.APIKey)
 	if apiKey == "" && payload.Type != 4 {
-		return nil, errors.New("api key is required")
+		return modelDiscovery{}, errors.New("api key is required")
 	}
 	models, err := fetchProviderModels(ctx, payload.Type, baseURL, apiKey)
 	if err != nil {
-		return nil, err
+		return modelDiscovery{}, err
 	}
 	if len(models) == 0 {
-		return nil, errors.New("no models returned from upstream")
+		return modelDiscovery{}, errors.New("no models returned from upstream")
 	}
-	return models, nil
+	return modelDiscovery{Models: models}, nil
 }
 
 type channelTestOptions struct {
@@ -2108,12 +2106,12 @@ func applyLocalOption(ctx context.Context, store *Store, key, value string) erro
 
 func syncChannelMetadata(ctx context.Context, payload ChannelMetadataPayload) ChannelMetadata {
 	fallback := channelMetadataPreset(payload.Type)
-	models, err := fetchChannelModels(ctx, payload)
-	if err != nil || len(models) == 0 {
+	discovery, err := fetchChannelModels(ctx, payload)
+	if err != nil || len(discovery.Models) == 0 {
 		return fallback
 	}
 
-	fallback.Models = models
+	fallback.Models = discovery.Models
 	fallback.Source = "upstream"
 	return fallback
 }

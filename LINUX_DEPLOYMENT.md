@@ -28,7 +28,7 @@ For this upgrade, keep both SQLite and the managed auth files in the volume. CPA
 
 Review the base URL on existing Codex channels. Leave it blank for CPA's default Codex endpoint. Only set a custom URL for a trusted server that should receive these credentials. SunAPI accepts HTTPS and loopback HTTP. A legacy channel with an invalid URL stays out of rotation until you correct it.
 
-SunAPI runs CPA with the standalone management console, plugins, tunnel, Live, Realtime and Muse Code endpoints disabled. The Responses API still supports WebSocket connections.
+SunAPI has a single server entry point. The standalone CPA admin panel, management protocols and CLI are removed. The Responses API still supports WebSocket connections. The embedded SunAPI console serves `/`, `/login` and `/setup`.
 
 ## Build a Linux binary
 
@@ -53,6 +53,19 @@ SunAPI's channel groups route eligible requests to accounts in that group. A Cod
 Open **Channels → Manage Codex accounts** to add, disable, reauthorize or remove a member. Removing a member keeps its usage history. Reauthorization requires the same account and workspace. Add a replacement before removing the last member.
 
 **Fetch models** in the channel editor returns the intersection of enabled members' catalogs. Review and save the selection. **Sync account models** limits one member to the models in both its catalog and the saved channel list. Unsynced members use the channel list. The playground shows a model when any enabled member is configured for it. Channel tests use the first matching member. Use the individual test button to verify each account. Tests send a small upstream request and can consume quota.
+
+### Diagnosing a short model list
+
+1. Open **Channels → Manage Codex accounts → Reauthorize → Manual authorization**. Choose the intended Business workspace on the official sign-in page if prompted.
+2. Paste the full localhost callback URL and review the email, reported plan and workspace suffix. Confirm within ten minutes. If either email is missing or the addresses differ, use **Add account**.
+3. For the same workspace, confirmation replaces only the credential. For a different workspace under the same email, **Add workspace** creates a separate disabled member. The existing account stays in place.
+4. Enable the new member when ready. Use **Sync account models** to inspect its catalog and update its model limits. Disable the old member temporarily to see only the new catalog in **Fetch models**.
+
+Use **Fetch models** before replacing the channel selection. Match the account number to **Manage Codex accounts**. The reported plan and last four characters of the workspace ID are hints from the credential. Only the upstream response determines what appears in the picker. The picker never substitutes the bundled CPA model list.
+
+- With one enabled account there is no intersection. Compare the upstream count with the selectable count. Hidden entries, invalid IDs and duplicates are excluded. Compare the result with the Codex picker signed into the same workspace.
+- With multiple enabled accounts, compare each selectable count with the shared count. Use per-member sync to inspect individual lists. A failed lookup does not silently remove a member from the calculation.
+- On a 401, try refreshing the credential. If that fails, authorize again in the intended workspace. On a 403, check Codex access with the workspace administrator. To change workspaces, add a separate account and verify it before removing the old one.
 
 CPA may try up to three eligible credentials for a retryable request. Per-member tests stay pinned. The dashboard and member dialog show locally recorded usage. In **Settings → Model price overrides**, enter input and output prices in USD per 1,000 tokens. Overrides take precedence over channel prices and the group multiplier still applies. A successful key request debits quota when its usage is recorded. Concurrent in-flight requests can exceed a remaining balance.
 

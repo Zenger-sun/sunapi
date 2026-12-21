@@ -247,16 +247,18 @@ function BlueprintCard({
         </Button>
 
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              size='sm'
-              variant='ghost'
-              className='h-7 w-7 p-0'
-              aria-label={t('More actions')}
-            >
-              <MoreHorizontal className='h-4 w-4' aria-hidden='true' />
-            </Button>
-          </DropdownMenuTrigger>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size='sm'
+                variant='ghost'
+                className='h-7 w-7 p-0'
+                aria-label={t('More actions')}
+              >
+                <MoreHorizontal className='h-4 w-4' aria-hidden='true' />
+              </Button>
+            }
+          />
           <DropdownMenuContent align='end' className='w-40'>
             <DropdownMenuItem onClick={onView}>
               {t('View details')}
@@ -307,7 +309,7 @@ export function BlueprintList({
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div className='flex flex-wrap items-center gap-2'>
           {/* 状态筛选 */}
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value ?? 'all')}>
             <SelectTrigger className='h-8 w-[110px] text-xs'>
               <SelectValue placeholder={t('All status')} />
             </SelectTrigger>

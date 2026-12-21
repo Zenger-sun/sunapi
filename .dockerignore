@@ -19,12 +19,6 @@ backend/data
 backend/auths
 backend/config.yaml
 backend/.env
-backend/cmd/*
-!backend/cmd/sunapi
-backend/internal/tui
-backend/internal/cmd
 backend/**/testdata
 backend/**/*_test.go
-backend/sdk/pluginabi/v2/rust
-backend/sdk/pluginabi/v2/tools
 **/*.log

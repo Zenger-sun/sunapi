@@ -53,7 +53,6 @@ func (h *Host) RegisterPluginWithPriorityForTest(id string, priority int, plugin
 	sortRecords(records)
 	delete(h.fused, id)
 	h.loaded[id] = lp
-	h.managementRebuildSeq++
 	h.rebuildActivePluginMapsLocked(records)
 	h.snapshot.Store(&Snapshot{enabled: true, records: records, quotaSupportedProviders: make(map[string][]string)})
 	h.mu.Unlock()
@@ -69,12 +68,6 @@ func (h *Host) SetPluginArtifactSHA256ForTest(id string, digest string) {
 	h.mu.Lock()
 	if lp := h.loaded[id]; lp != nil {
 		lp.artifactSHA256 = digest
-	}
-	for key, routeRecord := range h.managementRoutes {
-		if routeRecord.pluginID == id {
-			routeRecord.artifactSHA256 = digest
-			h.managementRoutes[key] = routeRecord
-		}
 	}
 	h.mu.Unlock()
 }

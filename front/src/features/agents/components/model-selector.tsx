@@ -199,7 +199,8 @@ export function ModelSelector({
     selectedGroup.models.find((m) => m.name === modelName) ??
     selectedGroup.models[0]
 
-  const handleGroupChange = (val: string) => {
+  const handleGroupChange = (val: string | null) => {
+    if (val == null) return
     setSelectedGroupId(val)
     onGroupChange?.(val)
     // 切换分组时重置为该分组第一个模型
@@ -239,23 +240,25 @@ export function ModelSelector({
           {t('Model')}
         </label>
         <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant='outline'
-              role='combobox'
-              aria-expanded={open}
-              className='h-8 flex-1 justify-between text-xs'
-            >
-              <span className='truncate'>{selectedModel?.label}</span>
-              <ChevronDown
-                className={cn(
-                  'ml-1 h-3.5 w-3.5 shrink-0 transition-transform',
-                  open && 'rotate-180'
-                )}
-                aria-hidden='true'
-              />
-            </Button>
-          </PopoverTrigger>
+          <PopoverTrigger
+            render={
+              <Button
+                variant='outline'
+                role='combobox'
+                aria-expanded={open}
+                className='h-8 flex-1 justify-between text-xs'
+              >
+                <span className='truncate'>{selectedModel?.label}</span>
+                <ChevronDown
+                  className={cn(
+                    'ml-1 h-3.5 w-3.5 shrink-0 transition-transform',
+                    open && 'rotate-180'
+                  )}
+                  aria-hidden='true'
+                />
+              </Button>
+            }
+          />
           <PopoverContent className='w-[320px] p-0' align='start'>
             <Command>
               <CommandInput

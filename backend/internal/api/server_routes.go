@@ -13,13 +13,8 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
-	managementHandlers "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/middleware"
 	claudemodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/claude/models"
-	codexlive "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live"
 	codexmodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/models"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/client/grokbuild"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/client/musecode"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
@@ -37,8 +32,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const oauthCallbackSuccessHTML = `<html><head><meta charset="utf-8"><title>Authentication successful</title><script>setTimeout(function(){window.close();},5000);</script></head><body><h1>Authentication successful!</h1><p>You can close this window.</p><p>This window will close automatically in 5 seconds.</p></body></html>`
-
 const codexAlphaSearchSourceFormat = "codex-alpha-search"
 
 // setupRoutes configures the API routes for the server.
@@ -55,19 +48,11 @@ func (s *Server) setupRoutes() {
 	s.engine.GET("/healthz", healthzHandler)
 	s.engine.HEAD("/healthz", healthzHandler)
 
-	if !s.coreRoutesOnly {
-		s.engine.GET("/management.html", s.serveManagementControlPanel)
-	}
 	openaiHandlers := openai.NewOpenAIAPIHandler(s.handlers)
 	geminiHandlers := gemini.NewGeminiAPIHandler(s.handlers)
 	claudeCodeHandlers := claude.NewClaudeCodeAPIHandler(s.handlers)
 	openaiResponsesHandlers := openai.NewOpenAIResponsesAPIHandler(s.handlers)
 	openaiResponsesHandlers.AccessManager = s.accessManager
-	if !s.coreRoutesOnly {
-		s.codexLiveHandler = codexlive.NewHandler(s.handlers.AuthManager, s.cfg)
-		s.museCodeHandler = musecode.NewHandler(s.handlers.AuthManager, s.cfg)
-		s.museCodeHandler.SetModelListHooks(s.loadMuseCodeHomeModels, s.writeModelListResponse)
-	}
 	// OpenAI compatible API routes
 	v1 := s.engine.Group("/v1")
 	v1.Use(AuthMiddleware(s.accessManager))
@@ -77,9 +62,6 @@ func (s *Server) setupRoutes() {
 			c.Set(handlers.ModelDetailIDContextKey, strings.TrimPrefix(c.Param("model"), "/"))
 			s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers)(c)
 		})
-		if !s.coreRoutesOnly {
-			v1.POST("/decisions", openaiHandlers.Decisions)
-		}
 		v1.POST("/files", openaiResponsesHandlers.UploadVideo)
 		v1.DELETE("/files/:file_id", openaiResponsesHandlers.DeleteVideo)
 		v1.POST("/chat/completions", openaiHandlers.ChatCompletions)
@@ -99,35 +81,8 @@ func (s *Server) setupRoutes() {
 		v1.POST("/responses", openaiResponsesHandlers.Responses)
 		v1.POST("/responses/compact", openaiResponsesHandlers.Compact)
 		v1.POST("/alpha/search", s.codexAlphaSearch)
-		if !s.coreRoutesOnly {
-			v1.POST("/live", s.codexLiveHandler.Handle)
-			v1.GET("/live/:call_id", s.codexLiveHandler.HandleSideband)
-		}
 	}
 
-	if !s.coreRoutesOnly {
-		s.engine.GET("/v1/tunnel", s.handleWebsocketTunnel)
-		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodTrace, http.MethodConnect} {
-			s.engine.Handle(method, "/v1/tunnel", s.handleWebsocketTunnel)
-		}
-
-		realtimeAuth := realtimeAuthMiddleware(s.accessManager, s.codexLiveHandler)
-		standardAuth := realtimeStandardAuthMiddleware(s.accessManager)
-		s.engine.GET("/v1/realtime", realtimeAuth, s.codexLiveHandler.HandleRealtimeWebsocket)
-		s.engine.POST("/v1/realtime", realtimeAuth, s.codexLiveHandler.Handle)
-		s.engine.POST("/v1/realtime/calls", realtimeAuth, s.codexLiveHandler.Handle)
-		s.engine.GET("/v1/realtime/calls/:call_id", realtimeAuth, s.codexLiveHandler.HandleSideband)
-		s.engine.POST("/v1/realtime/client_secrets", standardAuth, s.codexLiveHandler.CreateClientSecret)
-		s.engine.POST("/v1/realtime/sessions", standardAuth, s.codexLiveHandler.CreateLegacySession)
-		s.engine.POST("/v1/realtime/transcription_sessions", standardAuth, s.codexLiveHandler.HandleTranscriptionSession)
-		s.engine.GET("/v1/realtime/translations", realtimeAuth, s.codexLiveHandler.HandleTranslation)
-		s.engine.POST("/v1/realtime/translations", realtimeAuth, s.codexLiveHandler.HandleTranslation)
-		s.engine.POST("/v1/realtime/translations/client_secrets", standardAuth, s.codexLiveHandler.HandleTranslation)
-		s.engine.POST("/v1/realtime/calls/:call_id/hangup", standardAuth, s.codexLiveHandler.HandleHangup)
-		s.engine.POST("/v1/realtime/calls/:call_id/accept", standardAuth, s.codexLiveHandler.HandleSIPControl)
-		s.engine.POST("/v1/realtime/calls/:call_id/reject", standardAuth, s.codexLiveHandler.HandleSIPControl)
-		s.engine.POST("/v1/realtime/calls/:call_id/refer", standardAuth, s.codexLiveHandler.HandleSIPControl)
-	}
 	openaiV1 := s.engine.Group("/openai/v1")
 	openaiV1.Use(AuthMiddleware(s.accessManager))
 	{
@@ -146,17 +101,6 @@ func (s *Server) setupRoutes() {
 		codexDirect.POST("/alpha/search", s.codexAlphaSearch)
 	}
 
-	if !s.coreRoutesOnly {
-		// Muse Code CLI direct endpoints (beside /v1)
-		museCode := s.engine.Group("/muse-code")
-		museCode.Use(AuthMiddleware(s.accessManager))
-		{
-			museCode.GET("/models", s.museCodeHandler.HandleModels)
-			museCode.GET("/config", s.museCodeHandler.Handle)
-			museCode.POST("/search", s.museCodeHandler.Handle)
-			museCode.POST("/browser_open", s.museCodeHandler.Handle)
-		}
-	}
 	// Gemini compatible API routes
 	v1beta := s.engine.Group("/v1beta")
 	v1beta.Use(AuthMiddleware(s.accessManager))
@@ -167,129 +111,6 @@ func (s *Server) setupRoutes() {
 		v1beta.GET("/models/*action", s.geminiGetHandler(geminiHandlers))
 	}
 
-	// Root endpoint
-	s.engine.GET("/", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"message": "CLI Proxy API Server",
-			"endpoints": []string{
-				"POST /v1/chat/completions",
-				"POST /v1/completions",
-				"GET /v1/models",
-			},
-		})
-	})
-
-	if s.coreRoutesOnly {
-		return
-	}
-	// OAuth callback endpoints (reuse main server port)
-	// These endpoints receive provider redirects and persist
-	// the short-lived code/state for the waiting goroutine.
-	s.engine.GET("/anthropic/callback", func(c *gin.Context) {
-		code := c.Query("code")
-		state := c.Query("state")
-		errStr := c.Query("error")
-		if errStr == "" {
-			errStr = c.Query("error_description")
-		}
-		if state != "" {
-			if cfg := s.getConfig(); cfg != nil {
-				_, _ = managementHandlers.WriteOAuthCallbackFileForPendingSession(cfg.AuthDir, "anthropic", state, code, errStr)
-			}
-		}
-		c.Header("Content-Type", "text/html; charset=utf-8")
-		c.String(http.StatusOK, oauthCallbackSuccessHTML)
-	})
-
-	s.engine.GET("/codex/callback", func(c *gin.Context) {
-		code := c.Query("code")
-		state := c.Query("state")
-		errStr := c.Query("error")
-		if errStr == "" {
-			errStr = c.Query("error_description")
-		}
-		if state != "" {
-			if cfg := s.getConfig(); cfg != nil {
-				if _, errWrite := managementHandlers.WriteOAuthCallbackFileForPendingSession(cfg.AuthDir, "codex", state, code, errStr); errors.Is(errWrite, managementHandlers.ErrSIWCCallbackRequiresV8) {
-					c.JSON(http.StatusConflict, gin.H{"error": "SIWC callbacks require /v8/management/oauth/callback"})
-					return
-				}
-			}
-		}
-		c.Header("Content-Type", "text/html; charset=utf-8")
-		c.String(http.StatusOK, oauthCallbackSuccessHTML)
-	})
-
-	s.engine.GET("/antigravity/callback", func(c *gin.Context) {
-		code := c.Query("code")
-		state := c.Query("state")
-		errStr := c.Query("error")
-		if errStr == "" {
-			errStr = c.Query("error_description")
-		}
-		if state != "" {
-			if cfg := s.getConfig(); cfg != nil {
-				_, _ = managementHandlers.WriteOAuthCallbackFileForPendingSession(cfg.AuthDir, "antigravity", state, code, errStr)
-			}
-		}
-		c.Header("Content-Type", "text/html; charset=utf-8")
-		c.String(http.StatusOK, oauthCallbackSuccessHTML)
-	})
-
-	s.engine.GET("/google-ultra/callback", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		code := strings.TrimSpace(c.Query("code"))
-		state := strings.TrimSpace(c.Query("state"))
-		errStr := strings.TrimSpace(c.Query("error"))
-		if errStr == "" {
-			errStr = strings.TrimSpace(c.Query("error_description"))
-		}
-		if code == "" && errStr == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "code or error is required"})
-			return
-		}
-		cfg := s.getConfig()
-		authDir := ""
-		if cfg != nil {
-			authDir = cfg.AuthDir
-		}
-		if _, errWrite := managementHandlers.WriteOAuthCallbackFileForPendingSession(authDir, "google-ultra", state, code, errStr); errWrite != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired OAuth callback"})
-			return
-		}
-		c.Header("Content-Type", "text/html; charset=utf-8")
-		c.String(http.StatusOK, oauthCallbackSuccessHTML)
-	})
-
-	devinCallbackHandler := func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		code := strings.TrimSpace(c.Query("code"))
-		state := strings.TrimSpace(c.Query("state"))
-		errStr := strings.TrimSpace(c.Query("error"))
-		if errStr == "" {
-			errStr = strings.TrimSpace(c.Query("error_description"))
-		}
-		if code == "" && errStr == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "code or error is required"})
-			return
-		}
-		cfg := s.getConfig()
-		authDir := ""
-		if cfg != nil {
-			authDir = cfg.AuthDir
-		}
-		if _, errWrite := managementHandlers.WriteOAuthCallbackFileForPendingSession(authDir, "devin", state, code, errStr); errWrite != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired OAuth callback"})
-			return
-		}
-		c.Header("Content-Type", "text/html; charset=utf-8")
-		c.String(http.StatusOK, oauthCallbackSuccessHTML)
-	}
-
-	s.engine.GET("/callback", devinCallbackHandler)
-	s.engine.GET("/devin/callback", devinCallbackHandler)
-
-	// Management routes are registered lazily by registerManagementRoutes when a secret is configured.
 }
 
 func (s *Server) codexAlphaSearchModelRouterHost() handlers.PluginModelRouterHost {
@@ -622,59 +443,6 @@ func (s *Server) codexAlphaSearch(c *gin.Context) {
 	_, _ = c.Writer.Write(upstreamBody)
 }
 
-// AttachWebsocketRoute registers a websocket upgrade handler on the primary Gin engine.
-// Home mode does not support AI Studio and must not expose its websocket gateway.
-func (s *Server) AttachWebsocketRoute(path string, handler http.Handler) {
-	if s == nil || s.coreRoutesOnly || s.engine == nil || handler == nil {
-		return
-	}
-	if cfg := s.getConfig(); cfg != nil && cfg.Home.Enabled {
-		return
-	}
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
-		trimmed = "/v1/ws"
-	}
-	if !strings.HasPrefix(trimmed, "/") {
-		trimmed = "/" + trimmed
-	}
-	s.wsRouteMu.Lock()
-	if _, exists := s.wsRoutes[trimmed]; exists {
-		s.wsRouteMu.Unlock()
-		return
-	}
-	s.wsRoutes[trimmed] = struct{}{}
-	s.wsRouteMu.Unlock()
-
-	authMiddleware := AuthMiddleware(s.accessManager)
-	conditionalAuth := func(c *gin.Context) {
-		if !s.wsAuthEnabled.Load() {
-			middleware.CaptureAuthenticatedRequestBody(c)
-			if c.IsAborted() {
-				return
-			}
-			c.Next()
-			return
-		}
-		authMiddleware(c)
-	}
-	finalHandler := func(c *gin.Context) {
-		handler.ServeHTTP(c.Writer, c.Request)
-		c.Abort()
-	}
-
-	s.engine.GET(trimmed, conditionalAuth, finalHandler)
-}
-
-func (s *Server) handleWebsocketTunnel(c *gin.Context) {
-	if s == nil || s.tunnelHub == nil {
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "tunnel hub unavailable"})
-		return
-	}
-	s.tunnelHub.ServeHTTP(c.Writer, c.Request)
-	c.Abort()
-}
-
 // isAnthropicModelsRequest reports whether a /v1/models request should be served in
 // Anthropic format. Anthropic API clients send the Anthropic-Version header; Claude
 // Code additionally uses a claude-cli User-Agent.
@@ -691,10 +459,6 @@ func isAnthropicModelsRequest(c *gin.Context) bool {
 // route to the Claude handler, otherwise they route to the OpenAI handler.
 func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, claudeHandler *claude.ClaudeCodeAPIHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !s.coreRoutesOnly && grokbuild.IsGrokShellUserAgent(c.GetHeader("User-Agent")) {
-			s.handleGrokModels(c)
-			return
-		}
 
 		cfg := s.getConfig()
 		if _, ok := c.Request.URL.Query()["client_version"]; ok {
@@ -719,51 +483,6 @@ func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, cl
 			openaiHandler.OpenAIModels(c)
 		}
 	}
-}
-
-func grokModelsFromHomeEntries(entries []homeModelEntry) []grokbuild.ModelInfo {
-	models := make([]grokbuild.ModelInfo, 0, len(entries))
-	for _, entry := range entries {
-		models = append(models, grokbuild.ModelInfo{
-			ID:            entry.id,
-			DisplayName:   entry.displayName,
-			ContextLength: entry.contextLength,
-		})
-	}
-	return models
-}
-
-func grokModelsFromRegistryInfos(infos []*registry.ModelInfo) []grokbuild.ModelInfo {
-	models := make([]grokbuild.ModelInfo, 0, len(infos))
-	for _, info := range infos {
-		if info == nil {
-			continue
-		}
-		model := grokbuild.ModelInfo{
-			ID:            info.ID,
-			DisplayName:   info.DisplayName,
-			ContextLength: info.ContextLength,
-		}
-		if info.Thinking != nil {
-			model.ReasoningLevels = append([]string(nil), info.Thinking.Levels...)
-		}
-		models = append(models, model)
-	}
-	return models
-}
-
-func (s *Server) handleGrokModels(c *gin.Context) {
-	var models []grokbuild.ModelInfo
-	if cfg := s.getConfig(); cfg != nil && cfg.Home.Enabled {
-		entries, ok := s.loadHomeModelEntries(c)
-		if !ok {
-			return
-		}
-		models = grokModelsFromHomeEntries(entries)
-	} else {
-		models = grokModelsFromRegistryInfos(registry.GetGlobalRegistry().GetAvailableModelInfos())
-	}
-	s.writeModelListResponse(c, "openai", grokbuild.BuildResponse(models))
 }
 
 func (s *Server) writeModelListResponse(c *gin.Context, sourceFormat string, payload any) {
@@ -1183,67 +902,6 @@ func resolveHomeModelMaxContextLength(entry homeModelEntry, cfg *config.Config) 
 		}
 	}
 	return entry.maxContextLength
-}
-
-func (s *Server) loadMuseCodeHomeModels(c *gin.Context) ([]musecode.ModelInput, bool) {
-	entries, ok := s.loadHomeModelEntries(c)
-	if !ok {
-		return nil, false
-	}
-	cfg := s.getConfig()
-	inputs := make([]musecode.ModelInput, 0, len(entries))
-	for _, entry := range entries {
-		routes := make([]musecode.ModelRoute, 0, len(entry.routes))
-		for _, route := range entry.routes {
-			routeType := route.modelType
-			if routeType == "" && route.provider == "openai-image" {
-				routeType = "openai-image"
-			}
-			routes = append(routes, musecode.ModelRoute{
-				Provider:                  route.provider,
-				MetadataModelID:           route.metadataModelID,
-				Created:                   route.created,
-				OwnedBy:                   route.ownedBy,
-				Type:                      routeType,
-				DisplayName:               route.displayName,
-				Description:               route.description,
-				ContextLength:             route.contextLength,
-				MaxContextLength:          resolveHomeRouteMaxContextLength(entry.id, route.metadataModelID, route.modelName, route.provider, route.maxContextLength, cfg),
-				MaxCompletionTokens:       route.maxCompletionTokens,
-				Thinking:                  route.thinking,
-				ExplicitThinking:          route.hasThinking,
-				SupportedInputModalities:  append([]string(nil), route.supportedInputModalities...),
-				ExplicitInputModalities:   route.hasInputModalities,
-				SupportedOutputModalities: append([]string(nil), route.supportedOutputModalities...),
-				HasOutputModalities:       route.hasOutputModalities,
-			})
-		}
-		modelType := entry.modelType
-		if modelType == "" && len(entry.providers) == 1 && entry.providers[0] == "openai-image" {
-			modelType = "openai-image"
-		}
-		metadataID := entry.metadataModelID
-		if len(routes) > 0 {
-			metadataID = ""
-		}
-		inputs = append(inputs, musecode.ModelInput{
-			ID:                        entry.id,
-			MetadataModelID:           metadataID,
-			Created:                   entry.created,
-			OwnedBy:                   entry.ownedBy,
-			Type:                      modelType,
-			DisplayName:               entry.displayName,
-			Description:               entry.description,
-			ContextLength:             entry.contextLength,
-			MaxContextLength:          resolveHomeModelMaxContextLength(entry, cfg),
-			MaxCompletionTokens:       entry.maxCompletionTokens,
-			Thinking:                  entry.thinking,
-			SupportedInputModalities:  append([]string(nil), entry.supportedInputModalities...),
-			SupportedOutputModalities: append([]string(nil), entry.supportedOutputModalities...),
-			Routes:                    routes,
-		})
-	}
-	return inputs, true
 }
 
 func (s *Server) geminiModelsHandler(geminiHandler *gemini.GeminiAPIHandler) gin.HandlerFunc {

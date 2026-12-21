@@ -508,6 +508,7 @@ function AddSkillDialog({ open, onOpenChange }: AddSkillDialogProps) {
                   <Select
                     value={effectiveGroup}
                     onValueChange={(value) => {
+                      if (value == null) return
                       setSelectedGroup(value)
                       setCustomModel('')
                     }}
@@ -530,7 +531,7 @@ function AddSkillDialog({ open, onOpenChange }: AddSkillDialogProps) {
                 </div>
                 <div className='flex flex-col gap-1.5'>
                   <Label className='text-xs'>{t('Model')}</Label>
-                  <Select value={effectiveModel} onValueChange={setCustomModel}>
+                  <Select value={effectiveModel} onValueChange={(value) => setCustomModel(value ?? '')}>
                     <SelectTrigger className='h-8 text-xs'>
                       <SelectValue />
                     </SelectTrigger>

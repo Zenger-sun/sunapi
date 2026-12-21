@@ -22,7 +22,7 @@ Required attribution from upstream NOTICE:
 "Frontend design and development by New API contributors."
 
 The backend includes MIT-licensed work from CLIProxyAPI / Router-For.ME.
-See backend/LICENSE and backend/README.md.
+See backend/LICENSE and https://github.com/router-for-me/CLIProxyAPI.
 
 Third-party dependency notices are tracked in THIRD-PARTY-LICENSES.md where
 available and should be regenerated for each final release artifact.

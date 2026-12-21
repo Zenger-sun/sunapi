@@ -24,6 +24,9 @@ import type {
   Channel,
   ChannelBalanceResponse,
   ChannelTestResponse,
+  CodexOAuthCompleteResponse,
+  CodexOAuthStartResponse,
+  CodexRefreshTokenImportResponse,
   CopyChannelParams,
   CopyChannelResponse,
   FetchModelsResponse,
@@ -45,28 +48,6 @@ const channelActionConfig = (
   skipErrorHandler: true,
 })
 
-export type CodexOAuthStartResponse = {
-  success: boolean
-  message?: string
-  data?: {
-    authorize_url?: string
-  }
-}
-
-export type CodexOAuthCompleteResponse = {
-  success: boolean
-  message?: string
-  data?: {
-    key?: string
-    account_id?: string
-    email?: string
-    expires_at?: string
-    last_refresh?: string
-  }
-}
-
-export type CodexRefreshTokenImportResponse = CodexOAuthCompleteResponse
-
 export type CodexAccountUsage = {
   account_ref?: string
   account_id?: string
@@ -80,6 +61,7 @@ export type CodexMember = {
   index: number
   account_ref: string
   account_id: string
+  plan?: string
   email: string
   status: number
   models: string[] | null
@@ -336,10 +318,12 @@ export async function getChannelKey(
 // Codex Channel Operations
 // ============================================================================
 
-export async function startCodexOAuth(): Promise<CodexOAuthStartResponse> {
+export type CodexOAuthTarget = { channel_id: number; account_ref: string }
+
+export async function startCodexOAuth(target?: CodexOAuthTarget): Promise<CodexOAuthStartResponse> {
   const res = await api.post(
     '/api/channel/codex/oauth/start',
-    {},
+    target ?? {},
     channelActionConfig()
   )
   return res.data
@@ -347,11 +331,12 @@ export async function startCodexOAuth(): Promise<CodexOAuthStartResponse> {
 
 export async function completeCodexOAuth(
   input: string,
-  proxy?: string
+  proxy?: string,
+  target?: CodexOAuthTarget
 ): Promise<CodexOAuthCompleteResponse> {
   const res = await api.post(
     '/api/channel/codex/oauth/complete',
-    { input, proxy: proxy || '' },
+    { input, proxy: proxy || '', ...target },
     channelActionConfig()
   )
   return res.data
@@ -407,12 +392,12 @@ export async function getCodexPool(channelId: number) {
 }
 
 export type CodexPoolAction =
-  | 'add_key' | 'reauthorize_key' | 'refresh_key' | 'enable_key'
+  | 'add_key' | 'reauthorize_key' | 'add_workspace' | 'refresh_key' | 'enable_key'
   | 'disable_key' | 'delete_key' | 'sync_models' | 'clear_models' | 'test_key'
 
 export async function updateCodexMember(
   channelId: number, action: CodexPoolAction, member?: CodexMember,
-  options?: { key?: string; model?: string }
+  options?: { key?: string; model?: string; ticket?: string }
 ) {
   const res = await api.post('/api/channel/multi_key/manage', {
     channel_id: channelId, action, key_index: member?.index,

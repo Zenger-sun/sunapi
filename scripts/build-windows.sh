@@ -37,12 +37,8 @@ echo "  ✅ Frontend built -> front/dist"
 # ── 2. 同步前端产物到 sunstatic/dist ───────────────────────
 echo ""
 echo "[2/3] Syncing frontend dist -> sunstatic/dist..."
-
-# 先清理旧的 js/css（带哈希的文件），避免残留
-rm -f "$SUNSTATIC_DIR/static/js/"*.js 2>/dev/null || true
-rm -f "$SUNSTATIC_DIR/static/css/"*.css 2>/dev/null || true
-
-# 复制新产物
+mkdir -p "$SUNSTATIC_DIR"
+rm -rf "$SUNSTATIC_DIR"/*
 cp -r "$FRONT_DIR/dist/." "$SUNSTATIC_DIR/"
 echo "  ✅ Synced to $SUNSTATIC_DIR"
 

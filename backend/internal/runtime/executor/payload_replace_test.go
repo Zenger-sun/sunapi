@@ -143,35 +143,6 @@ func TestPayloadReplaceClaudeFinalBarrier(t *testing.T) {
 	}
 }
 
-func TestPayloadReplaceGeminiMergedUsers(t *testing.T) {
-	for _, position := range []int{1, 2} {
-		cfg := &config.Config{Payload: config.PayloadConfig{Replace: []config.PayloadReplaceRule{{
-			Models: []config.PayloadModelRule{{Name: "*", Protocol: "gemini", FromProtocol: "claude"}},
-			Target: config.PayloadReplaceTarget{Role: "user", Positions: []int{position}}, Replacements: []config.PayloadReplacement{{"hero": "hero!"}},
-		}}}}
-		executor := NewAIStudioExecutor(cfg, "aistudio", nil)
-		req := cliproxyexecutor.Request{Model: "gemini-3.1-pro-preview", Payload: []byte(`{"messages":[{"role":"user","content":"hero"},{"role":"user","content":"hero"}]}`)}
-		for _, stream := range []bool{false, true} {
-			body, _, errTranslate := executor.translateRequest(context.Background(), req, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude}, stream)
-			if errTranslate != nil {
-				t.Fatal(errTranslate)
-			}
-			contents := ojson.GetBytes(body, "contents").Array()
-			if len(contents) != 1 {
-				t.Fatalf("expected adjacent users to merge: %s", body)
-			}
-			want := "hero"
-			if position == 1 {
-				want = "hero!"
-			}
-			parts := contents[0].Get("parts").Array()
-			if len(parts) != 2 || parts[0].Get("text").String() != want || parts[1].Get("text").String() != want {
-				t.Fatalf("selection must use final user positions (%d): %s", position, body)
-			}
-		}
-	}
-}
-
 func TestPayloadReplaceCodexCountTokens(t *testing.T) {
 	cfg := &config.Config{Payload: config.PayloadConfig{Replace: []config.PayloadReplaceRule{{Models: []config.PayloadModelRule{{Name: "*"}}, Target: config.PayloadReplaceTarget{Role: "user", All: true}, Replacements: []config.PayloadReplacement{{"hero": strings.Repeat("replacement text ", 100)}}}}}}
 	req := cliproxyexecutor.Request{Model: "gpt-5", Payload: []byte(`{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hero"}]}]}`)}

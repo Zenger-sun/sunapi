@@ -139,7 +139,8 @@ func TestCodexChannelUsesCPARuntimeAndDefaultEndpoint(t *testing.T) {
 
 func TestFetchCodexAccountModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/codex/models" || r.URL.Query().Get("client_version") != "0.177.1" || r.UserAgent() != codexChannelUserAgent || r.Method != http.MethodGet {
+		if r.URL.Path != "/codex/models" || r.URL.Query().Get("client_version") != codexChannelClientVersion ||
+			r.Header.Get("Originator") != "codex_cli_rs" || r.UserAgent() != codexChannelUserAgent || r.Method != http.MethodGet {
 			t.Errorf("unexpected model lookup %s %s", r.Method, r.URL)
 		}
 		if r.Header.Get("Authorization") != "Bearer live" || r.Header.Get("Chatgpt-Account-Id") != "acct" {
@@ -158,9 +159,14 @@ func TestFetchCodexAccountModels(t *testing.T) {
 	idToken := "test." + base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_plan_type":"free"}}`)) + ".test"
 	creds, _ := json.Marshal([]map[string]string{{"account_id": "acct", "access_token": "live", "id_token": idToken, "refresh_token": "never-send"}})
 	payload := ChannelMetadataPayload{Type: codexChannelType, BaseURL: server.URL + "/codex", APIKey: string(creds)}
-	models, err := fetchChannelModels(t.Context(), payload)
+	discovery, err := fetchChannelModels(t.Context(), payload)
+	models := discovery.Models
 	if err != nil || !slices.Equal(models, []string{"model-a", "chatgpt-only", "other-plan", "model-b", "model-c"}) {
 		t.Fatalf("model catalog = %v, err = %v", models, err)
+	}
+	if len(discovery.Accounts) != 1 || discovery.Accounts[0].Plan != "free" || discovery.Accounts[0].Total != 9 ||
+		discovery.Accounts[0].Hidden != 2 || discovery.Accounts[0].Invalid != 1 || discovery.Accounts[0].Selectable != 5 {
+		t.Fatalf("unexpected catalog diagnostics: %+v", discovery.Accounts)
 	}
 	if meta := syncChannelMetadata(t.Context(), payload); meta.Source != "upstream" || !slices.Equal(meta.Models, models) {
 		t.Fatalf("metadata: %+v", meta)
@@ -180,7 +186,7 @@ func TestFetchCodexAccountModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := fetchSavedChannelModels(t.Context(), manager, channel); err != nil || !slices.Equal(got, models) {
+	if got, err := fetchSavedChannelModels(t.Context(), manager, channel); err != nil || !slices.Equal(got.Models, models) {
 		t.Fatalf("saved account catalog = %v, err = %v", got, err)
 	}
 	payload.APIKey = "bad input"
@@ -236,7 +242,7 @@ func TestCodexModelDiscoveryResponses(t *testing.T) {
 	}
 	empty := fetch("empty", http.StatusBadRequest)
 	if empty.Get("error_code").String() != "codex_catalog_empty" || empty.Get("data").Type != gjson.Null ||
-		len(empty.Get("local_models").Array()) == 0 || strings.Contains(empty.Raw, "codex-auto-review") {
+		empty.Get("local_models").Exists() || empty.Get("catalog.0.total").Int() != 0 {
 		t.Fatalf("unexpected empty catalog response: %s", empty.Raw)
 	}
 	filtered := fetch("filtered", http.StatusBadRequest)

@@ -501,14 +501,14 @@ export function ChannelMutateDrawer({
     setFetchModelsDialogOpen(true)
   }, [isEditing, currentRow?.type, form, t])
 
-  const createModeFetcher = useCallback(async (): Promise<string[]> => {
+  const createModeFetcher = useCallback(async () => {
     const response = await fetchModels({
       type: form.getValues('type'),
       key: form.getValues('key'),
       base_url: form.getValues('base_url') || '',
     })
     if (response.success && response.data) {
-      return response.data
+      return response
     }
     throw new Error(response.message || 'No models fetched from upstream')
   }, [form])
@@ -1424,7 +1424,7 @@ export function ChannelMutateDrawer({
                     )}
 
                     <ChannelAuthSection>
-                      {!isEditing && (
+                      {!isEditing && currentType !== 57 && (
                         <FormField
                           control={form.control}
                           name='multi_key_mode'
@@ -1742,7 +1742,7 @@ export function ChannelMutateDrawer({
                         />
                       )}
 
-                      {!isEditing && multiKeyMode === 'multi_to_single' && (
+                      {!isEditing && currentType !== 57 && multiKeyMode === 'multi_to_single' && (
                         <FormField
                           control={form.control}
                           name='multi_key_type'
@@ -1844,7 +1844,7 @@ export function ChannelMutateDrawer({
                             <p className='text-muted-foreground text-xs'>
                               {currentType === 57
                                 ? t(
-                                    'Model discovery and testing use the first Codex account in this channel.'
+                                    'Fetch models from the authorized Codex workspace. With multiple accounts, only shared models are listed.'
                                   )
                                 : t(
                                     'Use presets or upstream discovery to populate the model list faster.'

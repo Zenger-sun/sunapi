@@ -120,6 +120,16 @@ if [ "$SKIP_DMG" != "1" ]; then
 fi
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/docs" "$DIST_DIR" "$STAGE_DIR"
 
+(
+  cd "$ROOT_DIR/front"
+  npm ci
+  npm run build
+)
+STATIC_DIR="$ROOT_DIR/backend/internal/sunstatic/dist"
+mkdir -p "$STATIC_DIR"
+rm -rf "$STATIC_DIR"/*
+cp -R "$ROOT_DIR/front/dist/." "$STATIC_DIR/"
+
 printf 'Building %s %s for %s...\n' "$APP_NAME" "$VERSION" "$ARCH"
 (
   cd "$ROOT_DIR/backend"

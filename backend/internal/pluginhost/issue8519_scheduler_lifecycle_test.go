@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +21,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-func schedulerAndManagementTestPlugin(name string) pluginapi.Plugin {
+func schedulerLifecycleTestPlugin(name string) pluginapi.Plugin {
 	return pluginapi.Plugin{
 		Metadata: pluginapi.Metadata{
 			Name:             name,
@@ -35,7 +33,6 @@ func schedulerAndManagementTestPlugin(name string) pluginapi.Plugin {
 			Scheduler: schedulerFunc(func(context.Context, pluginapi.SchedulerPickRequest) (pluginapi.SchedulerPickResponse, error) {
 				return pluginapi.SchedulerPickResponse{}, nil
 			}),
-			ManagementAPI: &managementPluginDouble{},
 		},
 	}
 }
@@ -76,17 +73,11 @@ func TestHostApplyConfigRejectedReconfigurePreservesPreviousCapabilities(t *test
 	client := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 		switch method {
 		case pluginabi.MethodPluginRegister:
-			return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+			return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 		case pluginabi.MethodPluginReconfigure:
 			return marshalRPCError("reconfigure_rejected", "setting requires restart"), nil
 		case pluginabi.MethodSchedulerPick:
 			return marshalRPCResult(pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-1"})
-		case pluginabi.MethodManagementRegister:
-			return marshalRPCResult(rpcManagementRegistrationResponse{
-				Routes: []pluginapi.ManagementRoute{{Method: http.MethodGet, Path: "/plugins/alpha/status"}},
-			})
-		case pluginabi.MethodManagementHandle:
-			return marshalRPCResult(pluginapi.ManagementResponse{StatusCode: http.StatusOK, Body: []byte("ok")})
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
@@ -98,7 +89,6 @@ func TestHostApplyConfigRejectedReconfigurePreservesPreviousCapabilities(t *test
 
 	cfg1 := versionedPluginHostConfig(t, pluginsDir, "1.0.0")
 	h.ApplyConfig(context.Background(), cfg1)
-	h.RegisterManagementRoutes(context.Background(), nil)
 
 	resp, handled, errPick := h.PickAuth(context.Background(), schedulerRequest("auth-1", "auth-2"))
 	if errPick != nil || !handled || resp.AuthID != "auth-1" {
@@ -111,7 +101,6 @@ func TestHostApplyConfigRejectedReconfigurePreservesPreviousCapabilities(t *test
 	item.Priority = 42
 	cfg2.Plugins.Configs["alpha"] = item
 	h.ApplyConfig(context.Background(), cfg2)
-	h.RegisterManagementRoutes(context.Background(), nil)
 
 	if !h.pluginIdentityCurrent("alpha", paths["1.0.0"], "1.0.0") {
 		t.Fatal("plugin alpha was dropped from active snapshot after rejected reconfigure")
@@ -125,14 +114,6 @@ func TestHostApplyConfigRejectedReconfigurePreservesPreviousCapabilities(t *test
 		t.Fatalf("PickAuth() after rejected reconfigure = (%#v, %v, %v), want auth-1", resp, handled, errPick)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/v0/management/plugins/alpha/status", nil)
-	rec := httptest.NewRecorder()
-	if !h.ServeManagementHTTP(rec, req) {
-		t.Fatal("ServeManagementHTTP() = false after rejected reconfigure, want true")
-	}
-	if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
-		t.Fatalf("ServeManagementHTTP() response = %d %q, want 200 ok", rec.Code, rec.Body.String())
-	}
 	if strings.Contains(logBuf.String(), "returned invalid metadata or no capabilities") {
 		t.Fatalf("logs unexpectedly contained invalid metadata warning on rejected reconfigure: %s", logBuf.String())
 	}
@@ -140,7 +121,7 @@ func TestHostApplyConfigRejectedReconfigurePreservesPreviousCapabilities(t *test
 
 func TestHostApplyConfigReconfigurePostAcceptFailureRequiresRollback(t *testing.T) {
 	pluginWithExecutorAndScheduler := func() pluginapi.Plugin {
-		p := schedulerAndManagementTestPlugin("alpha")
+		p := schedulerLifecycleTestPlugin("alpha")
 		p.Capabilities.Executor = &fakeExecutor{}
 		p.Capabilities.ExecutorAuthProviders = []string{"codex"}
 		return p
@@ -295,7 +276,7 @@ func TestHostApplyConfigReconfigurePostAcceptFailureRequiresRollback(t *testing.
 				mu.Lock()
 				registeredYAML = bytes.Clone(req.ConfigYAML)
 				mu.Unlock()
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginReconfigure:
 				var req rpcLifecycleRequest
 				if errUnmarshal := json.Unmarshal(request, &req); errUnmarshal != nil {
@@ -308,7 +289,7 @@ func TestHostApplyConfigReconfigurePostAcceptFailureRequiresRollback(t *testing.
 				if callNum == 1 {
 					return []byte(`{"ok":true,"result":"not-an-object"}`), nil
 				}
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodSchedulerPick:
 				return marshalRPCResult(pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-1"})
 			default:
@@ -351,7 +332,7 @@ func TestHostApplyConfigReconfigurePostAcceptFailureRequiresRollback(t *testing.
 		client := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginReconfigure:
 				if reconfigureCalls.Add(1) == 1 {
 					return []byte(`{"ok":true,"result":"not-an-object"}`), nil
@@ -396,7 +377,7 @@ func TestHostPickAuthWaitsForHotReloadReplacement(t *testing.T) {
 	oldClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 		switch method {
 		case pluginabi.MethodPluginRegister:
-			return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+			return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 		case pluginabi.MethodPluginQuiesce:
 			quiesced.Store(true)
 			return marshalRPCResult(rpcEmptyResponse{})
@@ -415,7 +396,7 @@ func TestHostPickAuthWaitsForHotReloadReplacement(t *testing.T) {
 		case pluginabi.MethodPluginRegister:
 			close(replacementRegisterStarted)
 			<-releaseReplacementRegister
-			return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+			return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 		case pluginabi.MethodSchedulerPick:
 			return marshalRPCResult(pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-v2"})
 		default:
@@ -482,7 +463,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 		oldClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginQuiesce:
 				unblockOldPick()
 				return marshalRPCResult(rpcEmptyResponse{})
@@ -499,7 +480,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 			case pluginabi.MethodPluginRegister:
 				close(replacementRegisterStarted)
 				<-releaseReplacementRegister
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodSchedulerPick:
 				return marshalRPCResult(pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-v2"})
 			default:
@@ -551,7 +532,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 		oldClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginQuiesce:
 				return marshalRPCResult(rpcEmptyResponse{})
 			case pluginabi.MethodSchedulerPick:
@@ -565,7 +546,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 		replacementClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodSchedulerPick:
 				return marshalRPCResult(pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-v2"})
 			default:
@@ -612,7 +593,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 		oldClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister, pluginabi.MethodPluginReconfigure:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginQuiesce:
 				unblockOldPick()
 				return marshalRPCResult(rpcEmptyResponse{})
@@ -668,7 +649,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 		oldClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginQuiesce:
 				return marshalRPCResult(rpcEmptyResponse{})
 			case pluginabi.MethodSchedulerPick:
@@ -682,7 +663,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 		replacementClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodSchedulerPick:
 				return marshalRPCResult(pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-v2"})
 			default:
@@ -727,7 +708,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 		oldClient := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginQuiesce:
 				return marshalRPCResult(rpcEmptyResponse{})
 			default:
@@ -738,7 +719,7 @@ func TestHostPickAuthRetriesMidCallRejectionDuringHotReload(t *testing.T) {
 			if method == pluginabi.MethodPluginRegister {
 				close(replacementRegisterStarted)
 				<-releaseReplacementRegister
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			}
 			return nil, fmt.Errorf("unexpected replacement method %s", method)
 		}}
@@ -794,7 +775,7 @@ func TestHostSchedulerDiscoveryConsistentDuringHotReloadPublish(t *testing.T) {
 		clients = append(clients, &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 			switch method {
 			case pluginabi.MethodPluginRegister:
-				return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+				return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 			case pluginabi.MethodPluginQuiesce:
 				return marshalRPCResult(rpcEmptyResponse{})
 			case pluginabi.MethodSchedulerPick:
@@ -875,9 +856,9 @@ func TestManagerExecuteHotReloadFromSingleTierToAcrossPriorities(t *testing.T) {
 	var v1Seen []string
 	var v2Seen []string
 
-	singleTierPlugin := schedulerAndManagementTestPlugin("alpha")
+	singleTierPlugin := schedulerLifecycleTestPlugin("alpha")
 	singleTierPlugin.Capabilities.SchedulerAcrossPriorities = false
-	acrossTierPlugin := schedulerAndManagementTestPlugin("alpha")
+	acrossTierPlugin := schedulerLifecycleTestPlugin("alpha")
 	acrossTierPlugin.Capabilities.SchedulerAcrossPriorities = true
 
 	oldClient := &lifecycleTestClient{call: func(_ context.Context, method string, request []byte) ([]byte, error) {
@@ -975,15 +956,9 @@ func TestHostApplyConfigPluginDirReadErrorPreservesSnapshot(t *testing.T) {
 	client := &lifecycleTestClient{call: func(_ context.Context, method string, _ []byte) ([]byte, error) {
 		switch method {
 		case pluginabi.MethodPluginRegister:
-			return lifecycleRegistrationResult(schedulerAndManagementTestPlugin("alpha"))
+			return lifecycleRegistrationResult(schedulerLifecycleTestPlugin("alpha"))
 		case pluginabi.MethodSchedulerPick:
 			return marshalRPCResult(pluginapi.SchedulerPickResponse{Handled: true, AuthID: "auth-1"})
-		case pluginabi.MethodManagementRegister:
-			return marshalRPCResult(rpcManagementRegistrationResponse{
-				Routes: []pluginapi.ManagementRoute{{Method: http.MethodGet, Path: "/plugins/alpha/status"}},
-			})
-		case pluginabi.MethodManagementHandle:
-			return marshalRPCResult(pluginapi.ManagementResponse{StatusCode: http.StatusOK, Body: []byte("ok")})
 		default:
 			return nil, fmt.Errorf("unexpected method %s", method)
 		}
@@ -994,7 +969,6 @@ func TestHostApplyConfigPluginDirReadErrorPreservesSnapshot(t *testing.T) {
 	pluginsDir, paths := makeVersionedPluginDir(t, "alpha", "1.0.0")
 
 	h.ApplyConfig(context.Background(), versionedPluginHostConfig(t, pluginsDir, "1.0.0"))
-	h.RegisterManagementRoutes(context.Background(), nil)
 
 	notADirPath := filepath.Join(t.TempDir(), "not-a-dir")
 	if errWrite := os.WriteFile(notADirPath, []byte("file"), 0o644); errWrite != nil {
@@ -1009,13 +983,5 @@ func TestHostApplyConfigPluginDirReadErrorPreservesSnapshot(t *testing.T) {
 	resp, handled, errPick := h.PickAuth(context.Background(), schedulerRequest("auth-1", "auth-2"))
 	if errPick != nil || !handled || resp.AuthID != "auth-1" {
 		t.Fatalf("PickAuth() after plugin dir read error = (%#v, %v, %v), want auth-1", resp, handled, errPick)
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v0/management/plugins/alpha/status", nil)
-	rec := httptest.NewRecorder()
-	if !h.ServeManagementHTTP(rec, req) {
-		t.Fatal("ServeManagementHTTP() = false after plugin dir read error, want true")
-	}
-	if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
-		t.Fatalf("ServeManagementHTTP() response = %d %q, want 200 ok", rec.Code, rec.Body.String())
 	}
 }

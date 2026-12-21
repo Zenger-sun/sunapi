@@ -14,7 +14,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/homeplugins"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/wsrelay"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
@@ -136,9 +135,6 @@ type Service struct {
 
 	// shutdownCleanupStarted records whether one-time shutdown teardown has begun.
 	shutdownCleanupStarted atomic.Bool
-
-	// wsGateway manages websocket Gemini providers.
-	wsGateway *wsrelay.Manager
 
 	homeLifecycleMu              sync.Mutex
 	homeOwnershipMu              sync.Mutex

@@ -41,21 +41,6 @@ type RegisteredPluginInfo struct {
 	OAuthProviderEntries []pluginapi.AuthProviderEntry
 	SupportsQuota        bool
 	QuotaProvider        string
-	Menus                []RegisteredPluginMenu
-	ManagementRoutes     []RegisteredPluginManagementRoute
-}
-
-// RegisteredPluginMenu describes a plugin-owned resource menu entry.
-type RegisteredPluginMenu struct {
-	Path        string
-	Menu        string
-	Description string
-}
-
-// RegisteredPluginManagementRoute describes an active plugin-owned Management API route.
-type RegisteredPluginManagementRoute struct {
-	Method string
-	Path   string
 }
 
 func emptySnapshot() *Snapshot {
@@ -99,20 +84,19 @@ type registeredPluginRuntimeMeta struct {
 	fused             bool
 	artifactSHA256    string
 	runtimeGeneration uint64
-	managementRoutes  []RegisteredPluginManagementRoute
 }
 
-func (h *Host) registeredPluginSnapshotState() ([]capabilityRecord, map[string][]RegisteredPluginMenu, map[string]registeredPluginRuntimeMeta) {
+func (h *Host) registeredPluginSnapshotState() ([]capabilityRecord, map[string]registeredPluginRuntimeMeta) {
 	if h == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	records := h.activeRecordsFromSnapshotLocked(h.Snapshot())
 	if len(records) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
-	return records, h.registeredPluginMenusLocked(), h.registeredPluginRuntimeMetadataLocked(records)
+	return records, h.registeredPluginRuntimeMetadataLocked(records)
 }
 
 func (h *Host) registeredPluginRuntimeMetadataLocked(records []capabilityRecord) map[string]registeredPluginRuntimeMeta {
@@ -132,41 +116,12 @@ func (h *Host) registeredPluginRuntimeMetadataLocked(records []capabilityRecord)
 		}
 		out[record.id] = meta
 	}
-	for _, routeRecord := range h.managementRoutes {
-		meta, exists := out[routeRecord.pluginID]
-		if !exists || meta.fused || routeRecord.route.Handler == nil ||
-			!isScopedManagementMethodAllowed(routeRecord.route.Method) ||
-			isPluginAuthURLManagementPath(routeRecord.route.Path) ||
-			isReservedManagementRoute(h.reservedManagementRoutes, routeRecord.route.Method, routeRecord.route.Path) {
-			continue
-		}
-		if meta.runtimeGeneration != 0 && routeRecord.runtimeGeneration != meta.runtimeGeneration {
-			continue
-		}
-		meta.managementRoutes = append(meta.managementRoutes, RegisteredPluginManagementRoute{
-			Method: routeRecord.route.Method,
-			Path:   routeRecord.route.Path,
-		})
-		out[routeRecord.pluginID] = meta
-	}
-	for pluginID, meta := range out {
-		if len(meta.managementRoutes) <= 1 {
-			continue
-		}
-		sort.SliceStable(meta.managementRoutes, func(i, j int) bool {
-			if meta.managementRoutes[i].Path == meta.managementRoutes[j].Path {
-				return meta.managementRoutes[i].Method < meta.managementRoutes[j].Method
-			}
-			return meta.managementRoutes[i].Path < meta.managementRoutes[j].Path
-		})
-		out[pluginID] = meta
-	}
 	return out
 }
 
 // RegisteredPlugins returns a stable copy of plugin metadata in the current runtime snapshot.
 func (h *Host) RegisteredPlugins() []RegisteredPluginInfo {
-	records, menusByPlugin, runtimeMetaByPlugin := h.registeredPluginSnapshotState()
+	records, runtimeMetaByPlugin := h.registeredPluginSnapshotState()
 	if len(records) == 0 {
 		return nil
 	}
@@ -193,10 +148,6 @@ func (h *Host) RegisteredPlugins() []RegisteredPluginInfo {
 		}
 		// Refresh fused status in case an OAuth or quota metadata call panicked and fused the plugin.
 		fused := runtimeMeta.fused || h.isPluginFused(record.id)
-		managementRoutes := runtimeMeta.managementRoutes
-		if fused {
-			managementRoutes = nil
-		}
 		out = append(out, RegisteredPluginInfo{
 			ID:                   record.id,
 			Priority:             record.priority,
@@ -210,8 +161,6 @@ func (h *Host) RegisteredPlugins() []RegisteredPluginInfo {
 			OAuthProviderEntries: oauthProviderEntries,
 			SupportsQuota:        quotaProvider != nil,
 			QuotaProvider:        quotaIdentifier,
-			Menus:                menusByPlugin[record.id],
-			ManagementRoutes:     managementRoutes,
 		})
 	}
 	return out
@@ -232,27 +181,6 @@ func (h *Host) PluginRegistered(id string) bool {
 		}
 	}
 	return false
-}
-
-func (h *Host) registeredPluginMenusLocked() map[string][]RegisteredPluginMenu {
-	out := make(map[string][]RegisteredPluginMenu)
-	for _, record := range h.resourceRoutes {
-		menu := strings.TrimSpace(record.route.Menu)
-		if menu == "" {
-			continue
-		}
-		out[record.pluginID] = append(out[record.pluginID], RegisteredPluginMenu{
-			Path:        strings.TrimSpace(record.route.Path),
-			Menu:        menu,
-			Description: strings.TrimSpace(record.route.Description),
-		})
-	}
-	for pluginID := range out {
-		sort.SliceStable(out[pluginID], func(i, j int) bool {
-			return out[pluginID][i].Path < out[pluginID][j].Path
-		})
-	}
-	return out
 }
 
 func sortRecords(records []capabilityRecord) {

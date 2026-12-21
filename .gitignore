@@ -16,3 +16,6 @@ backend/static/
 *.log
 *.tmp
 /build/
+
+/backend/internal/sunstatic/dist/*
+!/backend/internal/sunstatic/dist/.gitkeep

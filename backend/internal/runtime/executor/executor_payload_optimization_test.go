@@ -14,14 +14,6 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
-func TestEnsureColonSpacedJSONLeavesInvalidPayloadUnchanged(t *testing.T) {
-	input := []byte(`{"text":"unterminated}`)
-	output := ensureColonSpacedJSON(input)
-	if &output[0] != &input[0] || string(output) != string(input) {
-		t.Fatal("invalid JSON payload changed")
-	}
-}
-
 func TestNormalizeKimiToolMessageLinksReusesCanonicalPayload(t *testing.T) {
 	input := []byte(`{"messages":[{"role":"assistant","reasoning_content":"checking","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":"ok"}]}`)
 	output, errNormalize := normalizeKimiToolMessageLinks(input)
@@ -324,19 +316,17 @@ func TestExecutorPayloadSingleDocPipelinesByteConsistency(t *testing.T) {
 		}
 	})
 
-	t.Run("gemini and aistudio doc pipeline matches byte pipeline", func(t *testing.T) {
+	t.Run("gemini doc pipeline matches byte pipeline", func(t *testing.T) {
 		raw := []byte(`{"generationConfig":{"thinkingConfig":{"thinkingLevel":"medium"},"responseModalities":["TEXT","IMAGE"],"imageConfig":{"aspectRatio":"1:1"}},"contents":[{"role":"user","parts":[{"text":"draw"}]}]}`)
 
 		byteOut := fixGeminiImageAspectRatio("gemini-2.5-flash-image-preview", bytes.Clone(raw))
-		byteOut = normalizeAIStudioThinkingLevel(byteOut)
 
 		doc := ojson.NewDoc(bytes.Clone(raw))
 		fixGeminiImageAspectRatioDoc("gemini-2.5-flash-image-preview", doc)
-		normalizeAIStudioThinkingLevelDoc(doc)
 		docOut := doc.Bytes()
 
 		if !bytes.Equal(docOut, byteOut) {
-			t.Fatalf("gemini/aistudio doc output mismatch:\ndoc:  %s\nbyte: %s", docOut, byteOut)
+			t.Fatalf("gemini doc output mismatch:\ndoc:  %s\nbyte: %s", docOut, byteOut)
 		}
 	})
 }

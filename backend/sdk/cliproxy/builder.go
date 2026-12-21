@@ -11,7 +11,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
@@ -63,9 +62,6 @@ type Builder struct {
 
 	// pluginsDisabled skips dynamic plugin runtime wiring for lean local deployments.
 	pluginsDisabled bool
-
-	// postAuthHook is called after auth record creation and before persistence.
-	postAuthHook coreauth.PostAuthHook
 
 	// resultPolicy intercepts execution results before quota mutation and persistence.
 	resultPolicy coreauth.ResultPolicy
@@ -215,25 +211,6 @@ func (b *Builder) WithServerOptions(opts ...api.ServerOption) *Builder {
 	return b
 }
 
-// WithLocalManagementPassword configures a password that is only accepted from localhost management requests.
-func (b *Builder) WithLocalManagementPassword(password string) *Builder {
-	if password == "" {
-		return b
-	}
-	b.serverOptions = append(b.serverOptions, api.WithLocalManagementPassword(password))
-	return b
-}
-
-// WithPostAuthHook registers a hook to be called after an Auth record is created
-// but before it is persisted to storage.
-func (b *Builder) WithPostAuthHook(hook coreauth.PostAuthHook) *Builder {
-	if hook == nil {
-		return b
-	}
-	b.postAuthHook = hook
-	return b
-}
-
 // WithResultPolicy sets an execution result policy invoked before in-memory quota mutations and persistence.
 func (b *Builder) WithResultPolicy(policy coreauth.ResultPolicy) *Builder {
 	b.resultPolicy = policy
@@ -361,49 +338,9 @@ func (b *Builder) Build() (*Service, error) {
 	coreManager.SetLazyAntigravityCatalogResolver(service.ensureLazyAntigravityCatalog)
 	service.proxyPoolPublisher = helps.RegisterProxyPoolPublisher()
 	helps.AdvanceProxyPoolGeneration(service.proxyPoolPublisher, service.cfg)
-	if b.postAuthHook != nil {
-		service.serverOptions = append(service.serverOptions, api.WithPostAuthHook(b.postAuthHook))
-	}
 	if b.pluginInterceptorHost != nil {
 		service.serverOptions = append(service.serverOptions, api.WithPluginInterceptorHost(b.pluginInterceptorHost))
 	}
-	service.serverOptions = append(service.serverOptions,
-		api.WithPostAuthPersistHook(service.runtimeAuthSyncHook()),
-		api.WithPluginHost(pluginHost),
-		api.WithConfigReloadHook(func(_ context.Context, _ *config.Config) {
-			service.reloadConfigFromWatcher()
-		}),
-	)
+	service.serverOptions = append(service.serverOptions, api.WithPluginHost(pluginHost))
 	return service, nil
-}
-
-func (s *Service) runtimeAuthSyncHook() coreauth.PostAuthHook {
-	return func(ctx context.Context, auth *coreauth.Auth) error {
-		if s == nil || auth == nil || auth.ID == "" {
-			return nil
-		}
-		action := watcher.AuthUpdateActionAdd
-		if s.coreManager != nil {
-			if _, ok := s.coreManager.GetByID(auth.ID); ok {
-				action = watcher.AuthUpdateActionModify
-			}
-		}
-		update := watcher.AuthUpdate{
-			Action: action,
-			ID:     auth.ID,
-			Auth:   auth,
-		}
-		if watcher := s.currentWatcher(); watcher != nil {
-			_, rev := watcher.DispatchPersistedAuthUpdateWithRevision(&update)
-			if rev > 0 {
-				update.SetRevision(rev)
-			}
-		}
-		// Detach from request cancellation so runtime model registration always completes
-		// once the credential has been persisted to disk. If the watcher consumer already
-		// claimed this revision, handleAuthUpdate waits for that registration to finish.
-		syncCtx := coreauth.WithSkipPersist(context.Background())
-		s.handleAuthUpdate(syncCtx, update)
-		return nil
-	}
 }

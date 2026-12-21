@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Bot, ChevronRight, Play, Settings2, Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { agentsQueryOptions, blueprintsByAgentQueryOptions } from '@/features/agents/api'
+import { blueprintsByAgentQueryOptions } from '@/features/agents/api'
 import { BlueprintStatus, type Agent } from '@/features/agents/types'
 import { cn } from '@/lib/utils'
 
@@ -37,7 +37,6 @@ export function AgentSuggestionCard({
   onGoToAgent,
   onSwitchToAgent,
 }: AgentSuggestionCardProps) {
-  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
 
   if (mode === 'suggest_create') {

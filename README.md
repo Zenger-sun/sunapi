@@ -64,10 +64,13 @@ specifiers are replaced with explicit versions in `front/package.json`.
 
 ### Backend
 
-```powershell
+The packaging scripts build and embed the console. For a manual build, copy the current frontend output before compiling the server.
+
+```bash
+mkdir -p backend/internal/sunstatic/dist
+cp -a front/dist/. backend/internal/sunstatic/dist/
 cd backend
-go test ./...
-go build ./cmd/server
+go build ./cmd/sunapi
 ```
 
 ### macOS App

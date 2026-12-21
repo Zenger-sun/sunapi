@@ -136,10 +136,6 @@ type Host struct {
 	accessProviderKeys                 map[string]struct{}
 	commandLineFlags                   map[string]commandLineFlagRecord
 	commandLineHits                    map[string]struct{}
-	managementRoutes                   map[string]managementRouteRecord
-	reservedManagementRoutes           map[string]struct{}
-	resourceRoutes                     map[string]resourceRouteRecord
-	managementRebuildSeq               uint64
 	streams                            *streamBridge
 	httpStreams                        *hostHTTPStreamBridge
 	httpOperations                     *hostHTTPOperationBridge
@@ -198,9 +194,6 @@ func New() *Host {
 		accessProviderKeys:                 make(map[string]struct{}),
 		commandLineFlags:                   make(map[string]commandLineFlagRecord),
 		commandLineHits:                    make(map[string]struct{}),
-		managementRoutes:                   make(map[string]managementRouteRecord),
-		reservedManagementRoutes:           make(map[string]struct{}),
-		resourceRoutes:                     make(map[string]resourceRouteRecord),
 		streams:                            newStreamBridge(),
 		httpStreams:                        newHostHTTPStreamBridge(),
 		httpOperations:                     newHostHTTPOperationBridge(),
@@ -322,9 +315,6 @@ func (h *Host) ApplyConfig(ctx context.Context, cfg *config.Config) {
 	if !rc.Enabled {
 		h.detachUnselectedPlugins(ctx, nil)
 		h.mu.Lock()
-		h.managementRebuildSeq++
-		h.managementRoutes = make(map[string]managementRouteRecord)
-		h.resourceRoutes = make(map[string]resourceRouteRecord)
 		h.rebuildActivePluginMapsLocked(nil)
 		h.snapshot.Store(emptySnapshot())
 		h.mu.Unlock()
@@ -571,7 +561,6 @@ func (h *Host) ApplyConfig(ctx context.Context, cfg *config.Config) {
 	if len(loadedFiles) > 0 {
 		h.cleanupFilesPending = false
 	}
-	h.managementRebuildSeq++
 	h.rebuildActivePluginMapsLocked(records)
 	h.snapshot.Store(&Snapshot{enabled: true, records: records, quotaSupportedProviders: make(map[string][]string)})
 	h.mu.Unlock()
@@ -1034,9 +1023,6 @@ func (h *Host) ShutdownAllContext(ctx context.Context) {
 	h.executorProviders = make(map[string]struct{})
 	h.commandLineFlags = make(map[string]commandLineFlagRecord)
 	h.commandLineHits = make(map[string]struct{})
-	h.managementRebuildSeq++
-	h.managementRoutes = make(map[string]managementRouteRecord)
-	h.resourceRoutes = make(map[string]resourceRouteRecord)
 	h.pluginFileVersions = make(map[string]string)
 	h.activePluginVersions = make(map[string]string)
 	h.activePluginPaths = make(map[string]string)
@@ -1202,17 +1188,6 @@ func (h *Host) snapshotWithoutPluginLocked(id string) ([]capabilityRecord, bool)
 }
 
 func (h *Host) removePluginRuntimeStateLocked(id string) {
-	h.managementRebuildSeq++
-	for key, record := range h.managementRoutes {
-		if record.pluginID == id {
-			delete(h.managementRoutes, key)
-		}
-	}
-	for key, record := range h.resourceRoutes {
-		if record.pluginID == id {
-			delete(h.resourceRoutes, key)
-		}
-	}
 	for name, record := range h.commandLineFlags {
 		if record.pluginID == id {
 			delete(h.commandLineFlags, name)
@@ -1450,7 +1425,6 @@ func (h *Host) removeActivePluginRecord(id string) {
 	}
 	delete(h.activePluginPaths, id)
 	delete(h.activePluginVersions, id)
-	h.managementRebuildSeq++
 	records, enabled := h.snapshotWithoutPluginLocked(id)
 	h.snapshot.Store(&Snapshot{
 		enabled:                 enabled,
@@ -1513,7 +1487,6 @@ func (h *Host) updateActivePluginRecord(record capabilityRecord) {
 		updated = append(updated, record)
 	}
 	sortRecords(updated)
-	h.managementRebuildSeq++
 	h.snapshot.Store(&Snapshot{
 		enabled:                 enabled,
 		records:                 updated,

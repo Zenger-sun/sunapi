@@ -19,7 +19,7 @@ import {
   type CodexPoolAction,
 } from '../../api'
 import { channelsQueryKeys } from '../../lib'
-import type { Channel } from '../../types'
+import type { Channel, CodexOAuthCredentialData } from '../../types'
 import { CodexOAuthDialog } from './codex-oauth-dialog'
 
 type Props = { channel: Channel; onClose: () => void }
@@ -29,6 +29,31 @@ export function CodexPoolDialog({ channel, onClose }: Props) {
   const cache = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [authorize, setAuthorize] = useState<CodexMember | 'add' | null>(null)
+  const [review, setReview] = useState<{
+    member: CodexMember
+    data: CodexOAuthCredentialData
+  } | null>(null)
+  const recovery = authorize && authorize !== 'add' ? authorize : null
+  const newWorkspace =
+    review && review.member.account_id !== review.data.account_id
+  const sameEmail =
+    review?.member.email &&
+    review.member.email.toLowerCase() === review.data.email?.toLowerCase()
+  function workspace(account: {
+    email?: string
+    account_id?: string
+    plan?: string
+  }) {
+    return [
+      account.email,
+      account.plan,
+      t('Workspace ending {{suffix}}', {
+        suffix: account.account_id?.slice(-4),
+      }),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   const [remove, setRemove] = useState<CodexMember | null>(null)
   const [selected, setSelected] = useState<Record<string, string>>({})
   const pool = useQuery({
@@ -41,7 +66,7 @@ export function CodexPoolDialog({ channel, onClose }: Props) {
   async function run(
     action: CodexPoolAction,
     member?: CodexMember,
-    options?: { key?: string; model?: string }
+    options?: { key?: string; model?: string; ticket?: string }
   ) {
     if (busy) return
     setBusy(true)
@@ -56,12 +81,17 @@ export function CodexPoolDialog({ channel, onClose }: Props) {
         ? err.response?.data?.message
         : undefined
       toast.error(
-        message || (err instanceof Error ? err.message : t('Operation failed'))
+        message
+          ? t(message)
+          : err instanceof Error
+            ? t(err.message)
+            : t('Operation failed')
       )
     } finally {
       await pool.refetch()
       setBusy(false)
       setRemove(null)
+      setReview(null)
     }
   }
 
@@ -131,7 +161,7 @@ export function CodexPoolDialog({ channel, onClose }: Props) {
               >
                 <div className='flex flex-wrap items-center justify-between gap-2'>
                   <span className='font-medium break-all'>
-                    {member.email || member.account_id}
+                    #{member.index + 1} {workspace(member)}
                   </span>
                   <span className='text-muted-foreground text-xs'>
                     {enabled ? t('Enabled') : t('Disabled')}
@@ -258,8 +288,62 @@ export function CodexPoolDialog({ channel, onClose }: Props) {
           if (remove) void run('delete_key', remove)
         }}
       />
+      {review && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) setReview(null)
+          }}
+          title={t('Review workspace')}
+          desc={
+            <div className='space-y-2 break-words'>
+              <p>
+                {t('Current account')} · {workspace(review.member)}
+              </p>
+              <p>
+                {t('New authorization')} · {workspace(review.data)}
+              </p>
+              <p className='text-foreground'>
+                {!sameEmail
+                  ? t(
+                      'Cannot verify the same email. Sign in again or use Add account.'
+                    )
+                  : newWorkspace
+                    ? t(
+                        'This is a different workspace. Add it as a disabled member and keep the current account unchanged.'
+                      )
+                    : t(
+                        'Only the credential will change. Usage, status and model limits will be preserved.'
+                      )}
+              </p>
+            </div>
+          }
+          isLoading={busy}
+          disabled={!sameEmail}
+          confirmText={newWorkspace ? t('Add workspace') : t('Reauthorize')}
+          handleConfirm={() =>
+            void run(
+              newWorkspace ? 'add_workspace' : 'reauthorize_key',
+              review.member,
+              { ticket: review.data.ticket }
+            )
+          }
+        />
+      )}
       <CodexOAuthDialog
         singleAccountOnly
+        recovery={
+          recovery
+            ? {
+                target: {
+                  channel_id: channel.id,
+                  account_ref: recovery.account_ref,
+                },
+                label: workspace(recovery),
+                onPreview: (data) => setReview({ member: recovery, data }),
+              }
+            : undefined
+        }
         open={authorize !== null}
         onOpenChange={(open) => {
           if (!open) setAuthorize(null)

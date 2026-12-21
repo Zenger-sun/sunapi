@@ -13,7 +13,7 @@ npm ci
 npm run build
 
 cd "$root_dir"
-rm -rf backend/internal/sunstatic/dist
+rm -rf backend/internal/sunstatic/dist/*
 mkdir -p backend/internal/sunstatic/dist "$(dirname "$output")"
 cp -a front/dist/. backend/internal/sunstatic/dist/
 

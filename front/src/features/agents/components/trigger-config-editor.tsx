@@ -6,7 +6,7 @@ it under the terms of the GNU Affero General Public License as
 published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { addDays, format } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
 import { CalendarIcon } from 'lucide-react'
@@ -284,17 +284,19 @@ export function TriggerConfigEditor({
                 {t('Date')}
               </label>
               <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant='outline'
-                    className='h-8 w-[160px] justify-start gap-2 text-xs font-normal'
-                  >
-                    <CalendarIcon className='h-3.5 w-3.5' aria-hidden='true' />
-                    {value.time
-                      ? format(addDays(new Date(), 1), 'yyyy-MM-dd')
-                      : t('Pick a date')}
-                  </Button>
-                </PopoverTrigger>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      variant='outline'
+                      className='h-8 w-[160px] justify-start gap-2 text-xs font-normal'
+                    >
+                      <CalendarIcon className='h-3.5 w-3.5' aria-hidden='true' />
+                      {value.time
+                        ? format(addDays(new Date(), 1), 'yyyy-MM-dd')
+                        : t('Pick a date')}
+                    </Button>
+                  }
+                />
                 <PopoverContent className='w-auto p-0' align='start'>
                   <Calendar
                     mode='single'
@@ -313,7 +315,7 @@ export function TriggerConfigEditor({
             </label>
             <Select
               value={value.timezone}
-              onValueChange={(v) => update({ timezone: v })}
+              onValueChange={(v) => v != null && update({ timezone: v })}
             >
               <SelectTrigger className='h-8 flex-1 text-xs'>
                 <SelectValue />

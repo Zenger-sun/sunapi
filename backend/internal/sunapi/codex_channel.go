@@ -52,7 +52,7 @@ func runtimeMember(manager *coreauth.Manager, channel Channel, account *codexEnt
 	}
 	auth, found := manager.GetByID(codexChannelAuthID(channel.ID, account, 0))
 	if !found || auth.Provider != "codex" || auth.Metadata["account_id"] != account.AccountID {
-		return nil, errors.New("this channel's Codex account has not been loaded by CPA")
+		return nil, errors.New("this channel's Codex account has not been loaded yet")
 	}
 	if !channel.Enabled || account.Disabled || auth.Disabled || auth.Status == coreauth.StatusDisabled {
 		return nil, errors.New("this Codex channel or account is disabled")
@@ -106,37 +106,92 @@ func isCodexCatalogError(raw string) bool {
 		upstream.Get("code").String() == "model_not_found"
 }
 
-func fetchRuntimeCodexModels(ctx context.Context, auth *coreauth.Auth) ([]string, error) {
-	accessToken, _ := auth.Metadata["access_token"].(string)
-	accountID, _ := auth.Metadata["account_id"].(string)
-	baseURL := strings.TrimRight(strings.TrimSpace(auth.Attributes["base_url"]), "/")
-	if baseURL == "" {
-		baseURL = defaultBaseURLForType(codexChannelType)
-	}
-	return fetchCodexCatalog(ctx, baseURL, &codexauth.CodexTokenStorage{
-		AccessToken: accessToken, AccountID: accountID,
-	})
+// Keep the existing data array on the wire. Diagnostics contain counts and
+// workspace hints only, never raw credentials, claims or upstream bodies.
+type modelDiscovery struct {
+	Models   []string
+	Accounts []catalogInfo
 }
 
-func fetchCodexChannelModels(ctx context.Context, baseURL, raw string) ([]string, error) {
-	entries, err := parseCodexCredentialEntries(raw)
+type catalogInfo struct {
+	Position          int    `json:"position"`
+	Status            int    `json:"status"`
+	Total             int    `json:"total"`
+	Selectable        int    `json:"selectable"`
+	Hidden            int    `json:"hidden"`
+	Invalid           int    `json:"invalid"`
+	Plan              string `json:"plan,omitempty"`
+	WorkspaceSuffix   string `json:"workspace_suffix,omitempty"`
+	WorkspaceMismatch bool   `json:"workspace_mismatch,omitempty"`
+}
+
+var (
+	errEmptyCodexCatalog   = errors.New("Codex returned no selectable models for this account")
+	errNoSharedCodexModels = errors.New("No common models across enabled accounts. Inspect each account in account management.")
+	errCatalogRefresh      = errors.New("Codex credential refresh failed. Reauthorize the account in the intended workspace.")
+)
+
+// JWT claims are unverified hints, never an authorization or filtering rule.
+// GetPlanType defaults to free even when no plan was supplied.
+func (info *catalogInfo) describe(account *codexauth.CodexTokenStorage) {
+	id := strings.TrimSpace(account.AccountID)
+	if len(id) >= 8 {
+		info.WorkspaceSuffix = id[len(id)-4:]
+	}
+	for _, token := range []string{account.AccessToken, account.IDToken} {
+		claims, err := codexauth.ParseJWTToken(token)
+		if err != nil || claims == nil {
+			continue
+		}
+		if workspace := strings.TrimSpace(claims.GetAccountID()); workspace != "" && workspace != id {
+			info.WorkspaceMismatch = true
+		}
+		if info.Plan == "" {
+			info.Plan = strings.TrimSpace(claims.CodexAuthInfo.ChatgptPlanType)
+		}
+	}
+	// CPA writes "free" as a default when a token has no plan claim.
+	if info.Plan == "" && !strings.EqualFold(strings.TrimSpace(account.PlanType), codexauth.DefaultPlanType) {
+		info.Plan = strings.TrimSpace(account.PlanType)
+	}
+	if len(info.Plan) > 48 || strings.Trim(info.Plan, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+		info.Plan = ""
+	}
+}
+
+func fetchRuntimeCodexModels(ctx context.Context, manager *coreauth.Manager, channel Channel, e *codexEntry, info *catalogInfo) ([]string, error) {
+	auth, err := runtimeMember(manager, channel, e)
 	if err != nil {
 		return nil, err
 	}
-	return commonCodexCatalog(entries, func(e *codexEntry) ([]string, error) {
-		return fetchCodexCatalog(ctx, baseURL, &e.CodexTokenStorage)
-	})
+	// Match CPA's catalog utility for expiring saved credentials. Refresh
+	// through the manager so CPA retains ownership of token rotation.
+	refresh, _ := auth.Metadata["refresh_token"].(string)
+	if exp, known := auth.OuterExpirationTime(); known && time.Until(exp) <= 30*time.Second && refresh != "" {
+		auth, err = manager.ForceRefreshAuth(ctx, auth.ID)
+		if err != nil || auth == nil || auth.Disabled || auth.Status == coreauth.StatusDisabled || auth.Metadata["account_id"] != e.AccountID {
+			return nil, errCatalogRefresh
+		}
+	}
+	accessToken, _ := auth.Metadata["access_token"].(string)
+	idToken, _ := auth.Metadata["id_token"].(string)
+	plan, _ := auth.Metadata["plan_type"].(string)
+	baseURL := channelBaseURL(codexChannelType, auth.Attributes["base_url"])
+	return fetchCodexCatalog(ctx, baseURL, &codexauth.CodexTokenStorage{
+		AccessToken: accessToken, AccountID: e.AccountID, IDToken: idToken, PlanType: plan,
+	}, info)
 }
 
 // Follow CPA's cmd/fetch_codex_models utility. The management registry alone
 // only describes locally registered routes, not the upstream account catalog.
-func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.CodexTokenStorage) ([]string, error) {
+func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.CodexTokenStorage, info *catalogInfo) ([]string, error) {
 	if strings.TrimSpace(account.AccessToken) == "" || strings.TrimSpace(account.AccountID) == "" {
 		return nil, errors.New("Codex account is missing access credentials")
 	}
 	if err := validateCodexURL(baseURL); err != nil {
 		return nil, err
 	}
+	info.describe(account)
 	endpoint, err := url.JoinPath(baseURL, "models")
 	if err != nil {
 		return nil, err
@@ -151,9 +206,9 @@ func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.C
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(account.AccessToken))
 	req.Header.Set("Chatgpt-Account-Id", strings.TrimSpace(account.AccountID))
-	req.Header.Set("Originator", "codex-tui")
+	req.Header.Set("Originator", codexauth.CatalogOriginator)
 	req.Header.Set("User-Agent", codexChannelUserAgent)
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	resp, err := client.Do(req)
@@ -161,24 +216,14 @@ func fetchCodexCatalog(ctx context.Context, baseURL string, account *codexauth.C
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	info.Status = resp.StatusCode
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("Codex model catalog returned %s", resp.Status)
+		return nil, fmt.Errorf("Codex model catalog returned HTTP %d", resp.StatusCode)
 	}
-	return decodeCodexCatalog(resp.Body)
+	return decodeCodexCatalog(resp.Body, info)
 }
 
-type codexCatalogError struct {
-	total, hidden, invalid int
-}
-
-func (e *codexCatalogError) Error() string {
-	if e.total == 0 {
-		return "Codex returned an empty model catalog for this account."
-	}
-	return fmt.Sprintf("No selectable Codex models. Received %d entries, %d not listed, %d without a valid model ID.", e.total, e.hidden, e.invalid)
-}
-
-func decodeCodexCatalog(body io.Reader) ([]string, error) {
+func decodeCodexCatalog(body io.Reader, stats *catalogInfo) ([]string, error) {
 	var catalog struct {
 		Models []struct {
 			Slug       string `json:"slug"`
@@ -191,13 +236,13 @@ func decodeCodexCatalog(body io.Reader) ([]string, error) {
 	}
 	// Match the Codex ChatGPT picker. supported_in_api applies to API keys.
 	// A cached ID token's plan is not authoritative for the live catalog.
-	stats := &codexCatalogError{total: len(catalog.Models)}
+	stats.Total = len(catalog.Models)
 	models := make([]string, 0, len(catalog.Models))
 	seen := make(map[string]bool, len(catalog.Models))
 	for _, model := range catalog.Models {
 		visibility := strings.TrimSpace(model.Visibility)
 		if visibility != "" && !strings.EqualFold(visibility, "list") {
-			stats.hidden++
+			stats.Hidden++
 			continue
 		}
 		slug := strings.TrimSpace(model.Slug)
@@ -205,7 +250,7 @@ func decodeCodexCatalog(body io.Reader) ([]string, error) {
 			slug = strings.TrimSpace(model.ID)
 		}
 		if slug == "" || strings.ContainsAny(slug, ", \r\n\t") {
-			stats.invalid++
+			stats.Invalid++
 			continue
 		}
 		if !seen[slug] {
@@ -213,26 +258,30 @@ func decodeCodexCatalog(body io.Reader) ([]string, error) {
 			models = append(models, slug)
 		}
 	}
+	stats.Selectable = len(models)
 	if len(models) == 0 {
-		return nil, stats
+		return nil, errEmptyCodexCatalog
 	}
 	return models, nil
 }
 
 // The channel picker offers only shared models. A partial failure must not
 // silently publish a model that the missing member cannot serve.
-func commonCodexCatalog(entries []*codexEntry, fetch func(*codexEntry) ([]string, error)) ([]string, error) {
+func commonCodexCatalog(entries []*codexEntry, fetch func(*codexEntry, *catalogInfo) ([]string, error)) (modelDiscovery, error) {
+	var discovery modelDiscovery
 	var common []string
 	for i, e := range entries {
 		if e.Disabled {
 			continue
 		}
-		models, err := fetch(e)
+		info := catalogInfo{Position: i + 1}
+		models, err := fetch(e, &info)
+		discovery.Accounts = append(discovery.Accounts, info)
 		if err != nil {
 			if len(entries) == 1 {
-				return nil, err
+				return discovery, err
 			}
-			return nil, fmt.Errorf("Codex account %d: %s", i+1, err)
+			return discovery, fmt.Errorf("Codex account %d: %w", i+1, err)
 		}
 		if common == nil {
 			common = models
@@ -243,12 +292,13 @@ func commonCodexCatalog(entries []*codexEntry, fetch func(*codexEntry) ([]string
 			ids[id] = true
 		}
 		common = filterModelIDs(common, ids)
-		if len(common) == 0 {
-			return nil, errors.New("no common models across enabled accounts, inspect each account in account management")
-		}
 	}
 	if common == nil {
-		return nil, errors.New("no enabled Codex accounts")
+		return discovery, errors.New("no enabled Codex accounts")
 	}
-	return common, nil
+	if len(common) == 0 {
+		return discovery, errNoSharedCodexModels
+	}
+	discovery.Models = common
+	return discovery, nil
 }
