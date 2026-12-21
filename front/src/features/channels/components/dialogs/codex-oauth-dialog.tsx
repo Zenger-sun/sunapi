@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
 import {
   Check,
@@ -71,6 +71,8 @@ type AuthorizationMethod =
   | 'refresh-token'
   | 'mobile-refresh-token'
   | 'json-at'
+
+type AuthorizationAction = 'open' | 'copy'
 
 type CodexCredential = {
   access_token?: string
@@ -295,14 +297,15 @@ export function CodexOAuthDialog({
   recovery,
 }: CodexOAuthDialogProps) {
   const { t } = useTranslation()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
+  const { copiedText, copyToClipboard } = useCopyToClipboard()
 
   const [method, setMethod] = useState<AuthorizationMethod>('manual')
   const [credentialInput, setCredentialInput] = useState('')
+  const [startingAction, setStartingAction] =
+    useState<AuthorizationAction | null>(null)
   const [state, setState] = useState({
     authorizeUrl: '',
     callbackUrl: '',
-    isStarting: false,
     isCompleting: false,
     isImporting: false,
   })
@@ -311,41 +314,45 @@ export function CodexOAuthDialog({
     if (!open) {
       setMethod('manual')
       setCredentialInput('')
+      setStartingAction(null)
       setState({
         authorizeUrl: '',
         callbackUrl: '',
-        isStarting: false,
         isCompleting: false,
         isImporting: false,
       })
     }
   }, [open])
 
-  const canCopyAuthorizeUrl = Boolean(state.authorizeUrl && !state.isStarting)
-  const canComplete = useMemo(
-    () => Boolean(state.callbackUrl.trim()) && !state.isCompleting,
-    [state.callbackUrl, state.isCompleting]
-  )
+  const isBusy =
+    startingAction !== null || state.isCompleting || state.isImporting
 
-  const handleStart = async () => {
-    setState((prev) => ({
-      ...prev,
-      isStarting: true,
-      callbackUrl: '',
-      authorizeUrl: '',
-    }))
+  const handleStart = async (action: AuthorizationAction) => {
+    setStartingAction(action)
     try {
-      const res = await startCodexOAuth(recovery?.target)
-      if (!res.success) {
-        throw new Error(res.message || 'Failed to start OAuth')
+      let url = state.authorizeUrl
+      if (action === 'open' || !url) {
+        const res = await startCodexOAuth(recovery?.target)
+        if (!res.success) {
+          throw new Error(res.message || 'Failed to start OAuth')
+        }
+
+        url = res.data?.authorize_url || ''
+        if (!url) {
+          throw new Error('Missing authorize_url in response')
+        }
+        setState((prev) => ({
+          ...prev,
+          authorizeUrl: url,
+          callbackUrl: action === 'open' ? '' : prev.callbackUrl,
+        }))
       }
 
-      const url = res.data?.authorize_url || ''
-      if (!url) {
-        throw new Error('Missing authorize_url in response')
+      if (action === 'copy') {
+        await copyToClipboard(url)
+        return
       }
 
-      setState((prev) => ({ ...prev, authorizeUrl: url }))
       try {
         window.open(url, '_blank', 'noopener,noreferrer')
         toast.success(t('Opened authorization page'))
@@ -359,7 +366,7 @@ export function CodexOAuthDialog({
         error instanceof Error ? t(error.message) : t('OAuth start failed')
       )
     } finally {
-      setState((prev) => ({ ...prev, isStarting: false }))
+      setStartingAction(null)
     }
   }
 
@@ -471,8 +478,7 @@ export function CodexOAuthDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!state.isStarting && !state.isCompleting && !state.isImporting)
-          onOpenChange(next)
+        if (!isBusy) onOpenChange(next)
       }}
     >
       <DialogContent className='max-h-[calc(100dvh-2rem)] overflow-hidden sm:max-w-2xl'>
@@ -550,10 +556,10 @@ export function CodexOAuthDialog({
 
               <div className='flex flex-wrap gap-2'>
                 <Button
-                  onClick={handleStart}
-                  disabled={state.isStarting || state.isCompleting}
+                  onClick={() => handleStart('open')}
+                  disabled={isBusy}
                 >
-                  {state.isStarting ? (
+                  {startingAction === 'open' ? (
                     <Loader2 className='mr-2 h-4 w-4 animate-spin' />
                   ) : (
                     <ExternalLink className='mr-2 h-4 w-4' />
@@ -564,15 +570,14 @@ export function CodexOAuthDialog({
                 <Button
                   type='button'
                   variant='outline'
-                  disabled={!canCopyAuthorizeUrl}
-                  onClick={async () => {
-                    if (!state.authorizeUrl) return
-                    await copyToClipboard(state.authorizeUrl)
-                  }}
+                  disabled={isBusy}
+                  onClick={() => handleStart('copy')}
                   aria-label={t('Copy authorization link')}
                   title={t('Copy authorization link')}
                 >
-                  {copiedText === state.authorizeUrl ? (
+                  {startingAction === 'copy' ? (
+                    <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                  ) : copiedText === state.authorizeUrl ? (
                     <Check className='mr-2 h-4 w-4 text-green-600' />
                   ) : (
                     <Copy className='mr-2 h-4 w-4' />
@@ -643,16 +648,14 @@ export function CodexOAuthDialog({
             type='button'
             variant='outline'
             onClick={() => onOpenChange(false)}
-            disabled={
-              state.isStarting || state.isCompleting || state.isImporting
-            }
+            disabled={isBusy}
           >
             {t('Cancel')}
           </Button>
           {method === 'manual' ? (
             <Button
               onClick={handleComplete}
-              disabled={!canComplete || state.isStarting}
+              disabled={isBusy || !state.callbackUrl.trim()}
             >
               {state.isCompleting && (
                 <Loader2 className='mr-2 h-4 w-4 animate-spin' />
@@ -667,7 +670,7 @@ export function CodexOAuthDialog({
             <Button
               onClick={handleImportCredentials}
               disabled={
-                state.isImporting ||
+                isBusy ||
                 splitCredentialInputs(credentialInput, method).length === 0
               }
             >
