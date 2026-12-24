@@ -179,7 +179,7 @@ cleanup_terminal_window() {
 
 wait_for_error_ack() {
   printf '\nSunAPI exited with status %s shortly after startup.\n' "$1"
-  printf 'The most common cause is that another SunAPI instance is already using port 8317.\n'
+  printf 'The most common cause is that another SunAPI instance is already using port 18317.\n'
   printf 'Log file: %s\n' "$SERVER_LOG"
   printf '\nPress Return to close this console.'
   IFS= read -r _ || true
@@ -216,7 +216,7 @@ configured_port() {
   config_file="${HOME}/Library/Application Support/SunAPI/config.yaml"
   port="$(awk '/^[[:space:]]*port:[[:space:]]*[0-9]+[[:space:]]*$/ { print $2; exit }' "$config_file" 2>/dev/null || true)"
   case "$port" in
-    ''|*[!0-9]*) printf '8317\n' ;;
+    ''|*[!0-9]*) printf '18317\n' ;;
     *) printf '%s\n' "$port" ;;
   esac
 }

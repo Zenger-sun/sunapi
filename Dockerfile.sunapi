@@ -22,7 +22,7 @@ RUN apk add --no-cache ca-certificates curl \
 COPY --from=backend --chown=10001:10001 /out/sunapi /app/sunapi
 USER 10001:10001
 WORKDIR /data
-EXPOSE 8317
+EXPOSE 18317
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl --fail --silent http://127.0.0.1:8317/api/status >/dev/null || exit 1
-ENTRYPOINT ["/app/sunapi", "-host", "0.0.0.0", "-port", "8317", "-data", "/data", "-no-browser"]
+    CMD curl --fail --silent http://127.0.0.1:18317/api/status >/dev/null || exit 1
+ENTRYPOINT ["/app/sunapi", "-host", "0.0.0.0", "-port", "18317", "-data", "/data", "-no-browser"]

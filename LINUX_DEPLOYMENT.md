@@ -10,11 +10,11 @@ Install Docker Engine and the Compose plugin. From this directory, create a rand
 
 ```sh
 umask 077
-printf 'SUNAPI_SETUP_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env
-docker compose -f docker-compose.sunapi.yml up -d --build
+printf 'SUNAPI_SETUP_TOKEN=%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" > .env
+docker compose -f docker-compose.sunapi.yml up -d --build --remove-orphans
 ```
 
-Docker Compose binds SunAPI to `127.0.0.1:8317` and starts Nginx on host port `80`. Nginx forwards `/api` and the console routes to SunAPI on port `8317`, and serves files under `/download/` from the host `/share` directory. Open TCP port `80` in the cloud security rules and host firewall. Keep port `8317` restricted to localhost. Visit `/setup` through Nginx for first-time admin setup and enter the `SUNAPI_SETUP_TOKEN` value from `.env`. Change the default admin password to a unique passphrase of at least 12 bytes. The token only protects first-time setup. Keep it configured until the admin has been initialized. It can then be removed from `.env`.
+Compose starts only the SunAPI container and publishes port `18317` on the host. Open TCP port `18317` in the cloud security rules and host firewall. Visit `http://SERVER_IP:18317/setup` for first-time admin setup and enter the `SUNAPI_SETUP_TOKEN` value from `.env`. Change the default admin password to a unique passphrase of at least 12 bytes. The token only protects first-time setup. Keep it configured until the admin has been initialized. It can then be removed from `.env`. This direct setup uses HTTP, so restrict access to a trusted network or source IP.
 
 The named `sunapi-data` volume contains sensitive account tokens and the database. Back it up as a secret and restrict access to it. To apply updates, rebuild the image and keep this volume.
 
@@ -22,9 +22,9 @@ The named `sunapi-data` volume contains sensitive account tokens and the databas
 
 SunAPI embeds [CLIProxyAPI v8.1.33](https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.33) at commit `eaa493953b0e41801e6db03d7deda2367e3f0bab` with local changes for channel routing, account selection and usage reporting.
 
-Back up the existing data volume and keep the existing `.env`. Run `docker compose -f docker-compose.sunapi.yml up -d --build` from the same directory to reuse the volume. Avoid `down -v` because it removes the database and credentials.
+Back up the existing data volume and keep the existing `.env`. Run `docker compose -f docker-compose.sunapi.yml up -d --build --remove-orphans` from the same directory to reuse the volume and remove the old Nginx container. Avoid `down -v` because it removes the database and credentials.
 
-For this upgrade, keep both SQLite and the managed auth files in the volume. CPA writes refreshed credentials to those files. The first start adds columns for model prices, member references and API key IDs. Existing usage is retained without charging keys again. Recreate the proxy with `docker compose -f docker-compose.sunapi.yml up -d --force-recreate nginx` to pick up the WebSocket headers in the mounted Nginx configuration.
+For this upgrade, keep both SQLite and the managed auth files in the volume. CPA writes refreshed credentials to those files. The first start adds columns for model prices, member references and API key IDs. Existing usage is retained without charging keys again.
 
 Review the base URL on existing Codex channels. Leave it blank for CPA's default Codex endpoint. Only set a custom URL for a trusted server that should receive these credentials. SunAPI accepts HTTPS and loopback HTTP. A legacy channel with an invalid URL stays out of rotation until you correct it.
 
@@ -41,10 +41,10 @@ bash scripts/build-linux.sh
 Run the binary as a dedicated unprivileged Linux user. Keep `-data` on a private persistent filesystem. For network-accessible first-time setup, configure a long random `SUNAPI_SETUP_TOKEN`. Without that environment value, the initial setup route accepts loopback requests only.
 
 ```sh
-SUNAPI_SETUP_TOKEN="$(openssl rand -hex 32)" ./build/sunapi_linux_amd64 -host 127.0.0.1 -port 8317 -data /var/lib/sunapi -no-browser
+SUNAPI_SETUP_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" ./build/sunapi_linux_amd64 -host 0.0.0.0 -port 18317 -data /var/lib/sunapi -no-browser
 ```
 
-Expose the service through a TLS reverse proxy. Restrict access to the admin console and API according to your deployment needs.
+Open TCP port `18317` in the cloud security rules and host firewall. Direct access uses HTTP, so restrict the port to a trusted network or source IP.
 
 ## Codex account pools and Team seats
 

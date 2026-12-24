@@ -88,6 +88,8 @@ written to `~/Library/Logs/SunAPI/launcher.log`.
 
 See [LINUX_DEPLOYMENT.md](LINUX_DEPLOYMENT.md) for Docker Compose and Linux binary deployment instructions.
 
+Fresh SunAPI data directories use port `18317` by default, including the Windows local build. Existing installations keep their saved port. To move an existing local installation from `8317`, change **Settings → Service → Port** to `18317` and restart SunAPI.
+
 ## Security
 
 Do not treat source availability as a security weakness. Security controls should

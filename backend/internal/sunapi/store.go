@@ -603,7 +603,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	now := time.Now().Unix()
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO settings
 		(id, system_name, listen_host, listen_port, default_group, default_input_price_per_1k, default_output_price_per_1k, currency_symbol, auto_open_browser, default_start_page, show_dashboard, show_api_keys, show_usage_logs, show_playground)
-		VALUES (1, 'SunAPI', '127.0.0.1', 8317, 'default', 0, 0, '$', 1, '/home', 1, 1, 1, 1)`); err != nil {
+		VALUES (1, 'SunAPI', '127.0.0.1', 18317, 'default', 0, 0, '$', 1, '/home', 1, 1, 1, 1)`); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO groups
@@ -803,7 +803,7 @@ func normalizeSettings(settings Settings) Settings {
 		settings.ListenHost = "127.0.0.1"
 	}
 	if settings.ListenPort <= 0 || settings.ListenPort > 65535 {
-		settings.ListenPort = 8317
+		settings.ListenPort = 18317
 	}
 	settings.DefaultGroup = normalizeGroupName(settings.DefaultGroup)
 	settings.CurrencySymbol = strings.TrimSpace(settings.CurrencySymbol)

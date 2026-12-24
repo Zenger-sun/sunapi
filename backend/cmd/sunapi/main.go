@@ -213,7 +213,7 @@ func applyFlagOverrides(ctx context.Context, store *sunapi.Store, host string, p
 
 func browserURL(cfg *config.Config) string {
 	host := "127.0.0.1"
-	port := 8317
+	port := 18317
 	if cfg != nil {
 		if trimmed := strings.TrimSpace(cfg.Host); trimmed != "" {
 			host = trimmed
